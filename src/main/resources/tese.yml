@@ -1,0 +1,47 @@
+# Parametros oficiais da tese Candivest (espelho da nota no Obsidian e skill candivest-tese).
+# Nao usar Selic nominal pura na formula do Bazin; usar piso de 6% + juro real da NTN-B longa.
+tese:
+  macro:
+    ntnb-real: 0.0739        # Tesouro IPCA+ 2035 (ANBIMA/Tesouro Direto - dez/2026)
+    selic-nominal: 0.1375    # Copom dez/2026
+    ipca-anual: 0.0482       # IPCA acumulado 12m
+    aporte-mensal-padrao: 1000.00
+
+  pesos:
+    dividendos: 30
+    seguranca: 25
+    valuation: 25
+    qualidade: 20
+
+  acoes:
+    bazin-piso-dy: 0.06
+    margem-seguranca-minima: 0.15
+    margem-seguranca-ideal: 0.20
+    roe-minimo: 0.12
+    roe-ideal: 0.15
+    divida-ebitda-ideal: 2.0
+    divida-ebitda-aceitavel: 3.0
+    divida-ebitda-bloqueio: 3.5
+    liquidez-corrente-minima: 1.5
+    payout-minimo: 0.40
+    payout-maximo: 0.85
+    piotroski-bloqueio: 3
+    altman-z-bloqueio: 4.15
+
+  fiis:
+    pvp-max-tijolo: 1.05
+    pvp-max-papel: 1.02
+    spread-ntnb-minimo: 0.020
+    spread-ntnb-ideal: 0.025
+    liquidez-diaria-minima: 1000000.00
+    vacancia-maxima: 0.15
+    maior-inquilino-max: 0.30
+
+  semaforo:
+    nota-comprar: 70
+    nota-aguardar: 65
+    nota-evitar: 50
+
+  carteira:
+    teto-por-ativo: 0.15
+    teto-por-setor: 0.30

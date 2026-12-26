@@ -1,0 +1,108 @@
+package com.candivest.interfaces.rest;
+
+import com.candivest.application.AiCopilotService;
+import com.candivest.application.OpportunityScannerService;
+import com.candivest.application.PortfolioService;
+import com.candivest.domain.model.AiChatRequest;
+import com.candivest.domain.model.AiChatResponse;
+import com.candivest.domain.model.AiExplainResponse;
+import com.candivest.domain.model.OpportunitiesNowResponse;
+import com.candivest.domain.model.PortfolioSummary;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.math.BigDecimal;
+import java.util.List;
+import java.util.Map;
+
+@RestController
+@RequestMapping("/api")
+public class PortfolioController {
+
+    private final PortfolioService portfolioService;
+    private final OpportunityScannerService opportunityScannerService;
+    private final AiCopilotService aiCopilotService;
+
+    public PortfolioController(
+            PortfolioService portfolioService,
+            OpportunityScannerService opportunityScannerService,
+            AiCopilotService aiCopilotService
+    ) {
+        this.portfolioService = portfolioService;
+        this.opportunityScannerService = opportunityScannerService;
+        this.aiCopilotService = aiCopilotService;
+    }
+
+    public record AiConfigUpdateRequest(String apiKey, String model, boolean clearKey) {}
+
+    @GetMapping("/portfolio")
+    public PortfolioSummary getPortfolio(@RequestParam(required = false) BigDecimal aporte) {
+        return portfolioService.getConsolidatedPortfolio(aporte);
+    }
+
+    @GetMapping("/opportunities/now")
+    public OpportunitiesNowResponse getOpportunitiesNow() {
+        return opportunityScannerService.scanNow();
+    }
+
+    @GetMapping("/assets/{ticker}")
+    public ResponseEntity<?> getAssetDetail(@PathVariable String ticker) {
+        return portfolioService.getAssetDetail(ticker)
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(404).body(Map.of(
+                        "status", "NAO_ENCONTRADO",
+                        "message", "Ticker '" + ticker.toUpperCase() + "' nao foi localizado na B3. Confira o codigo (ex: PETR4, ITUB4, XPML11)."
+                )));
+    }
+
+    @GetMapping("/portfolio/ai-status")
+    public Map<String, Object> getAiStatus() {
+        return aiCopilotService.getAiStatus();
+    }
+
+    @PostMapping("/portfolio/ai-config")
+    public Map<String, Object> updateAiConfig(@RequestBody AiConfigUpdateRequest request) {
+        return aiCopilotService.updateAiConfig(request.apiKey(), request.model(), request.clearKey());
+    }
+
+    @PostMapping("/portfolio/ai-explain")
+    public AiExplainResponse explainPortfolio() {
+        return aiCopilotService.explainPortfolio();
+    }
+
+    @PostMapping("/portfolio/ai-chat")
+    public AiChatResponse chatPortfolio(@RequestBody AiChatRequest request) {
+        return aiCopilotService.chat(request);
+    }
+
+    @PostMapping("/portfolio/import-csv")
+    public ResponseEntity<Map<String, Object>> importCsv(@RequestParam("file") MultipartFile file) {
+        try {
+            int inserted = portfolioService.importCsv(file.getInputStream(), file.getOriginalFilename());
+            return ResponseEntity.ok(Map.of(
+                    "status", "OK",
+                    "insertedRows", inserted,
+                    "message", inserted > 0
+                            ? inserted + " novos lancamentos importados no SQLite."
+                            : "Nenhum lancamento novo (registros duplicados foram ignorados)."
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "ERRO",
+                    "message", e.getMessage()
+            ));
+        }
+    }
+
+    @GetMapping("/portfolio/sql-insights")
+    public List<Map<String, Object>> getSqlInsights() {
+        return portfolioService.getSqlAuditInsights();
+    }
+}

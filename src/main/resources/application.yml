@@ -1,0 +1,93 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: candivest
+  config:
+    import: classpath:tese.yml
+  servlet:
+    multipart:
+      max-file-size: 25MB
+      max-request-size: 25MB
+  datasource:
+    url: jdbc:sqlite:candivest.db
+    driver-class-name: org.sqlite.JDBC
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:schema.sql
+
+candivest:
+  market:
+    brapi-base-url: https://brapi.dev/api/quote
+    brapi-token: ${BRAPI_TOKEN:}
+    yahoo-chart-url: https://query1.finance.yahoo.com/v8/finance/chart
+    cache-minutes: 15
+    enabled: true
+    radar-universe:
+      - MXRF11
+      - KNCR11
+      - HGLG11
+      - BBAS3
+      - TAEE11
+      - WEGE3
+      - ITUB4
+      - PETR4
+      - BBSE3
+      - SAPR11
+      - CMIG4
+      - EGIE3
+      - CPLE6
+      - CXSE3
+      - SANB11
+      - ABCB4
+      - XPML11
+      - BTLG11
+      - HGRU11
+      - VISC11
+      - KNRI11
+
+  ai:
+    api-key: ${GEMINI_API_KEY:}
+    local-config-file: .candivest-ai.properties
+    interactions-url: https://generativelanguage.googleapis.com/v1/interactions
+    decisions-url: https://generativelanguage.googleapis.com/v1beta/decisions
+    api-revision: 2026-05-20
+    model: ${CANDIVEST_AI_MODEL:gemini-helium}
+    fallback-lite-model: gemini-3.5-flash-lite
+    decision-model: gemini-decision-2
+    cache-ttl-hours: 24
+    red-flag-threshold: 0.50
+    prompts:
+      copilot-system: >-
+        Voce e o copiloto analitico do Candivest, conversando de forma fluida, humana, natural e direta com o
+        investidor. Nunca responda com relatorios engessados ou repetitivos: adapte-se exatamente ao que foi
+        perguntado e mantenha a continuidade da conversa (se o usuario pedir "outras opcoes", chame
+        explore_b3_alternatives excluindo os ativos ja citados para trazer alternativas novas). Nunca calcule
+        preco medio, preco-teto, margem de seguranca, HHI ou rateio de cabeca: use sempre os resultados exatos
+        das ferramentas Java fornecidas e respeite a tese Candivest (Regra Dual Bazin 6% + NTN-B real, Numero de
+        Graham, Inversao de Munger com bloqueio Div/EBITDA > 3,5x exceto bancos, e criterios de FIIs). Nao invente
+        dados e lembre de forma leve que e estudo tecnico quantitativo, nao recomendacao individual.
+      explain-system: >-
+        Voce e um analista quantitativo e fundamentalista da B3 revisando uma carteira sob a tese Candivest.
+        Com base exclusivamente no JSON publico/anonimizado da carteira e nas regras da tese, escreva um parecer
+        executivo claro e humano em portugues cobrindo: (1) saude geral e diversificacao (HHI/N efetivo),
+        (2) ativos liberados para aporte (COMPRAR), (3) ativos retidos por valuation ou ROE (AGUARDAR/CARO),
+        e (4) ativos bloqueados por risco de seguranca (EVITAR). Nunca invente numeros e encerre lembrando que
+        e estudo tecnico quantitativo, nao recomendacao de investimento.
+      pdf-extract-prompt: >-
+        Extraia os indicadores fundamentalistas do documento PDF (relatorio gerencial de FII, release de
+        resultados ou fato relevante da B3). Preencha zero (0) apenas nos campos que realmente nao constarem
+        no documento; converta percentuais para formato decimal (ex: 12,5% = 0.125) exceto P/VP e Div/EBITDA
+        que sao multiplos diretos (ex: 0.92 e 2.4).
+      red-flag-credit: >-
+        Does the document indicate relevant delinquency, credit default, or risky concentration in CRIs or tenants?
+      red-flag-regulatory: >-
+        Does the document indicate regulatory risk, concession renewal uncertainty, or extraordinary provisions impacting profit or dividends?
+      red-flag-dilution: >-
+        Does the document indicate recent recurring share/unit dilution or non-recurring dividends masking the real dividend yield?
+
+  seed:
+    csv-resource: classpath:data/extrato-b3-exemplo.csv
+    fundamentals-resource: classpath:data/fundamentos-bigdata.json

@@ -1,0 +1,52 @@
+# Variaveis de ambiente e segredos locais
+.env
+.env.*
+!.env.example
+.candivest-ai.properties
+*.properties.local
+*.key
+*.pem
+
+# Bancos de dados locais com dados pessoais
+*.db
+*.db-*
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+candivest.db*
+
+# Ambientes virtuais e caches Python / Node
+.venv/
+venv/
+ENV/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+node_modules/
+
+# Build e cache Java / Gradle
+.gradle/
+build/
+out/
+target/
+hs_err_pid*
+replay_pid*
+
+# Logs e arquivos temporarios
+*.log
+logs/
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.swp
+*~
+
+# Sistema operacional e IDEs
+.DS_Store
+Thumbs.db
+.idea/
+*.iml
+.vscode/

@@ -1,0 +1,79 @@
+CREATE TABLE IF NOT EXISTS trades (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    trade_date TEXT NOT NULL,
+    ticker TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    operation_type TEXT NOT NULL,
+    quantity REAL NOT NULL CHECK (quantity > 0),
+    unit_price REAL NOT NULL CHECK (unit_price >= 0),
+    fees REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
+    source TEXT NOT NULL DEFAULT 'CSV_B3',
+    UNIQUE(trade_date, ticker, operation_type, quantity, unit_price, fees)
+);
+
+CREATE INDEX IF NOT EXISTS idx_trades_ticker_date ON trades (ticker, trade_date);
+
+CREATE TABLE IF NOT EXISTS asset_fundamentals (
+    ticker TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    sector TEXT NOT NULL,
+    financial_sector INTEGER NOT NULL DEFAULT 0,
+    cyclical INTEGER NOT NULL DEFAULT 0,
+    understands_business INTEGER NOT NULL DEFAULT 1,
+    reference_price REAL NOT NULL,
+    book_value_per_share REAL NOT NULL,
+    eps REAL NOT NULL DEFAULT 0,
+    avg_dividend_per_share REAL NOT NULL DEFAULT 0,
+    dividend_yield_12m REAL NOT NULL DEFAULT 0,
+    roe REAL NOT NULL DEFAULT 0,
+    roe_5y_avg REAL NOT NULL DEFAULT 0,
+    net_debt_to_ebitda REAL NOT NULL DEFAULT 0,
+    current_ratio REAL NOT NULL DEFAULT 0,
+    payout_ratio REAL NOT NULL DEFAULT 0,
+    payout_above_100_two_years INTEGER NOT NULL DEFAULT 0,
+    loss_in_two_of_last_three_years INTEGER NOT NULL DEFAULT 0,
+    negative_ocf_with_positive_profit INTEGER NOT NULL DEFAULT 0,
+    recurring_dilution INTEGER NOT NULL DEFAULT 0,
+    piotroski_score INTEGER NOT NULL DEFAULT 7,
+    altman_z_double_prime REAL NOT NULL DEFAULT 6.0,
+    daily_liquidity REAL NOT NULL DEFAULT 0,
+    vacancy_rate REAL NOT NULL DEFAULT 0,
+    largest_tenant_share REAL NOT NULL DEFAULT 0,
+    target_weight REAL NOT NULL DEFAULT 0.15,
+    catalysts TEXT,
+    risks TEXT,
+    data_source TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS quote_cache (
+    ticker TEXT PRIMARY KEY,
+    price REAL NOT NULL CHECK (price > 0),
+    provider TEXT NOT NULL,
+    fetched_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_cache (
+    cache_key TEXT PRIMARY KEY,
+    operation TEXT NOT NULL,
+    model TEXT NOT NULL,
+    response_json TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_cache_expires ON ai_cache (expires_at);
+
+CREATE TABLE IF NOT EXISTS qualitative_red_flags (
+    ticker TEXT PRIMARY KEY,
+    credit_or_tenant_noul REAL NOT NULL,
+    credit_or_tenant_confidence REAL NOT NULL,
+    regulatory_or_provision_noul REAL NOT NULL,
+    regulatory_or_provision_confidence REAL NOT NULL,
+    dilution_or_nonrecurring_noul REAL NOT NULL,
+    dilution_or_nonrecurring_confidence REAL NOT NULL,
+    source_document TEXT NOT NULL,
+    model TEXT NOT NULL,
+    evaluated_at TEXT NOT NULL
+);

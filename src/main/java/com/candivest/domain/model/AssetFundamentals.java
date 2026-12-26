@@ -1,0 +1,36 @@
+package com.candivest.domain.model;
+
+public record AssetFundamentals(
+        String ticker,
+        String name,
+        AssetType assetType,
+        String sector,
+        boolean financialSector,
+        boolean cyclical,
+        boolean understandsBusiness,
+        double referencePrice,
+        double bookValuePerShare,
+        double eps,
+        double avgDividendPerShare,
+        double dividendYield12m,
+        double roe,
+        double roe5yAvg,
+        double netDebtToEbitda,
+        double currentRatio,
+        double payoutRatio,
+        boolean payoutAbove100TwoYears,
+        boolean lossInTwoOfLastThreeYears,
+        boolean negativeOcfWithPositiveProfit,
+        boolean recurringDilution,
+        int piotroskiScore,
+        double altmanZDoublePrime,
+        double dailyLiquidity,
+        double vacancyRate,
+        double largestTenantShare,
+        double targetWeight,
+        String catalysts,
+        String risks,
+        String dataSource,
+        String updatedAt
+) {
+}
