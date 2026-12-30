@@ -4,7 +4,7 @@ import java.util.Set;
 
 // Classe de ativo para catalogo, oportunidades e filtros de aporte.
 public enum TipoAtivo {
-    ACAO, FII, ETF, BDR, TESOURO_SELIC, RENDA_FIXA, FUNDO;
+    ACAO, FII, ETF, BDR, TESOURO_SELIC, RENDA_FIXA, FUNDO, GLOBAL;
 
     public static final Set<String> KNOWN_ETFS = Set.of(
             "BOVA11", "IVVB11", "SMAL11", "BOVV11", "BOVB11", "HASH11", "GOLD11", "DIVO11",
@@ -16,6 +16,7 @@ public enum TipoAtivo {
     );
 
     public static TipoAtivo classify(String ticker, AssetType type) {
+        if (type != null && type.isGlobal()) return GLOBAL;
         String t = ticker == null ? "" : ticker.trim().toUpperCase();
         if (t.startsWith("TESOURO")) return TESOURO_SELIC;
         if (t.startsWith("CDB-") || t.startsWith("LCI-") || t.startsWith("LCA-") || t.startsWith("CRI-")) return RENDA_FIXA;
@@ -23,6 +24,7 @@ public enum TipoAtivo {
         if (KNOWN_ETFS.contains(t)) return ETF;
         if (t.matches("^[A-Z]{4}(3[2-5]|39)$")) return BDR;
         if (type != null && type.isFii()) return FII;
+        if (t.matches("^[A-Z]{1,5}(-[A-Z]{1,2})?$") && !t.matches("^[A-Z]{4}\\d{1,2}B?$")) return GLOBAL;
         return ACAO;
     }
 

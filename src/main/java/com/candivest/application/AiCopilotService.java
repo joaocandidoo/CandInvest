@@ -40,6 +40,7 @@ public class AiCopilotService {
     private final PortfolioService portfolioService;
     private final OpportunityScannerService opportunityScannerService;
     private final MarketCatalogService marketCatalogService;
+    private final AllocationTargetService allocationTargetService;
     private final LocalThesisConversationEngine localConversationEngine;
     private final PrivacySanitizer privacySanitizer;
     private final GeminiApiClient geminiApiClient;
@@ -53,6 +54,7 @@ public class AiCopilotService {
             PortfolioService portfolioService,
             OpportunityScannerService opportunityScannerService,
             MarketCatalogService marketCatalogService,
+            AllocationTargetService allocationTargetService,
             LocalThesisConversationEngine localConversationEngine,
             PrivacySanitizer privacySanitizer,
             GeminiApiClient geminiApiClient,
@@ -65,6 +67,7 @@ public class AiCopilotService {
         this.portfolioService = portfolioService;
         this.opportunityScannerService = opportunityScannerService;
         this.marketCatalogService = marketCatalogService;
+        this.allocationTargetService = allocationTargetService;
         this.localConversationEngine = localConversationEngine;
         this.privacySanitizer = privacySanitizer;
         this.geminiApiClient = geminiApiClient;
@@ -85,7 +88,8 @@ public class AiCopilotService {
 
     public AiExplainResponse explainPortfolio() {
         PortfolioSummary summary = portfolioService.getConsolidatedPortfolio(null);
-        Map<String, Object> publicPayload = privacySanitizer.toPublicPortfolioContext(summary, thesisConfig);
+        var targets = allocationTargetService.getTargets();
+        Map<String, Object> publicPayload = privacySanitizer.toPublicPortfolioContext(summary, thesisConfig, targets);
         String activeModel = runtimeConfig.activeModel();
 
         try {
@@ -274,8 +278,10 @@ public class AiCopilotService {
             return switch (toolName) {
                 case "get_portfolio_thesis_overview" -> {
                     PortfolioSummary s = portfolioService.getConsolidatedPortfolio(null);
-                    yield objectMapper.writeValueAsString(privacySanitizer.toPublicPortfolioContext(s, thesisConfig));
+                    var targets = allocationTargetService.getTargets();
+                    yield objectMapper.writeValueAsString(privacySanitizer.toPublicPortfolioContext(s, thesisConfig, targets));
                 }
+                case "get_allocation_targets" -> objectMapper.writeValueAsString(allocationTargetService.getTargets());
                 case "evaluate_b3_ticker" -> {
                     String ticker = args.path("ticker").asText("");
                     Optional<AssetDetailResponse> detail = portfolioService.getAssetDetail(ticker);
@@ -316,9 +322,10 @@ public class AiCopilotService {
                     }
                     int qtd = args.hasNonNull("qtd_opcoes") ? args.get("qtd_opcoes").asInt(5) : 5;
                     String ordenarPor = args.path("ordenar_por").asText("SCORE");
+                    String modoAlocacao = args.path("modo_alocacao").asText("TESE_AUTO");
                     boolean incluirFora = !args.has("incluir_fora_da_carteira") || args.path("incluir_fora_da_carteira").asBoolean(true);
                     yield objectMapper.writeValueAsString(opportunityScannerService.sugerirAporte(
-                            valor, tipos.isEmpty() ? List.of("TODOS") : tipos, qtd, ordenarPor, true, incluirFora));
+                            valor, tipos.isEmpty() ? List.of("TODOS") : tipos, qtd, ordenarPor, true, incluirFora, modoAlocacao, "BRL"));
                 }
                 case "get_opportunities_now" -> objectMapper.writeValueAsString(opportunityScannerService.scanNow());
                 case "search_market_catalog" -> {
@@ -418,7 +425,13 @@ public class AiCopilotService {
                 Map.of(
                         "type", "function",
                         "name", "get_portfolio_thesis_overview",
-                        "description", "Retorna os pesos percentuais, HHI, N efetivo, DY e vereditos da carteira atual calculados pelo motor Java.",
+                        "description", "Retorna os pesos percentuais, HHI, N efetivo, DY, metas de alocacao e vereditos da carteira atual calculados pelo motor Java.",
+                        "parameters", Map.of("type", "object", "properties", Map.of())
+                ),
+                Map.of(
+                        "type", "function",
+                        "name", "get_allocation_targets",
+                        "description", "Retorna as metas percentuais de alocacao por classe definidas pelo usuario (ACAO, FII, ETF, BDR, RENDA_FIXA, TESOURO_SELIC, FUNDO, GLOBAL) comparadas com o peso atual e o desvio em p.p.",
                         "parameters", Map.of("type", "object", "properties", Map.of())
                 ),
                 Map.of(

@@ -2,6 +2,7 @@ package com.candivest.domain.rule;
 
 import com.candivest.domain.config.ThesisConfig;
 import com.candivest.domain.model.AssetFundamentals;
+import com.candivest.domain.model.AssetType;
 import com.candivest.domain.model.RuleResult;
 import com.candivest.domain.model.RuleStatus;
 import org.springframework.stereotype.Component;
@@ -16,6 +17,9 @@ public class DividendPredictabilityRule implements ThesisRule {
 
     @Override
     public RuleResult evaluate(AssetFundamentals asset, BigDecimal currentPrice, ThesisConfig config) {
+        if (asset.assetType().isGlobal()) {
+            return evaluateGlobalDividend(asset, currentPrice);
+        }
         if (asset.isMissing(AssetFundamentals.DIVIDENDOS)
                 || (!asset.assetType().isFii() && asset.isMissing(AssetFundamentals.PAYOUT))) {
             return Inconclusive.of("Dividendos", "Dividendos & Previsibilidade",
@@ -81,6 +85,56 @@ public class DividendPredictabilityRule implements ThesisRule {
                         floor * 100, payout * 100),
                 "Bazin / Barsi (Tese Secao 4)"
         );
+    }
+
+    private RuleResult evaluateGlobalDividend(AssetFundamentals asset, BigDecimal currentPrice) {
+        double price = currentPrice.doubleValue();
+        double dy = (price > 0 && asset.avgDividendPerShare() > 0)
+                ? asset.avgDividendPerShare() / price
+                : asset.dividendYield12m();
+        double t10y = ValuationRule.DEFAULT_TREASURY_10Y;
+        double spreadPp = (dy - t10y) * 100.0;
+        String metric = String.format(PT_BR, "DY USD %.2f%% | vs T10Y %+.2f p.p.", dy * 100.0, spreadPp);
+
+        if (asset.assetType() == AssetType.REIT_US && asset.isMissing(AssetFundamentals.DIVIDENDOS)) {
+            return Inconclusive.of("Dividendos", "Yield USD (REIT vs Treasury 10Y)", "dividendos USD 12m", "Tese Global USD");
+        }
+        if (asset.assetType() == AssetType.ETF_US) {
+            int score = dy >= t10y ? 82 : (dy >= 0.015 ? 74 : 68);
+            return new RuleResult("Dividendos", "Yield USD vs Treasury 10Y (4,20%)", metric,
+                    RuleStatus.APROVADO, score,
+                    String.format(PT_BR, "ETF global em USD com yield de %.2f%% frente ao Treasury 10Y (4,20%%).", dy * 100.0),
+                    "Tese Global USD");
+        }
+        if (asset.assetType() == AssetType.REIT_US) {
+            if (spreadPp >= 1.0) {
+                return new RuleResult("Dividendos", "Yield USD (REIT vs Treasury 10Y)", metric,
+                        RuleStatus.APROVADO, 84,
+                        String.format(PT_BR, "REIT entrega spread atrativo de %+.2f p.p. em USD acima do Treasury 10Y (4,20%%).", spreadPp),
+                        "Tese Global USD");
+            }
+            return new RuleResult("Dividendos", "Yield USD (REIT vs Treasury 10Y)", metric,
+                    RuleStatus.ALERTA, spreadPp >= 0 ? 64 : 48,
+                    String.format(PT_BR, "Spread em USD (%+.2f p.p.) curto frente ao Treasury 10Y (4,20%%).", spreadPp),
+                    "Tese Global USD");
+        }
+        // STOCK_US: nao exige Barsi 6% em dolar; compounders com ROE alto sao neutras mesmo com DY baixo.
+        if (dy >= t10y * 0.75) {
+            return new RuleResult("Dividendos", "Yield USD vs Treasury 10Y (4,20%)", metric,
+                    RuleStatus.APROVADO, 80,
+                    String.format(PT_BR, "Dividendo solido em dolar (%.2f%% vs Treasury 10Y 4,20%%). Regra Barsi 6%% nao aplicada.", dy * 100.0),
+                    "Tese Global USD");
+        }
+        if (asset.roe() >= 0.18) {
+            return new RuleResult("Dividendos", "Yield USD vs Treasury 10Y (4,20%)", metric,
+                    RuleStatus.APROVADO, 68,
+                    String.format(PT_BR, "Empresa global compounder (ROE %.1f%%) que prioriza reinvestimento/recompra em USD em vez de yield elevado.", asset.roe() * 100.0),
+                    "Tese Global USD");
+        }
+        return new RuleResult("Dividendos", "Yield USD vs Treasury 10Y (4,20%)", metric,
+                RuleStatus.ALERTA, 55,
+                String.format(PT_BR, "Yield em USD (%.2f%%) abaixo do Treasury 10Y (4,20%%).", dy * 100.0),
+                "Tese Global USD");
     }
 
     @Override

@@ -38,6 +38,14 @@ public class MarketCatalogRepository {
         return total == null ? 0 : total;
     }
 
+    public boolean hasStaleGlobalValuation() {
+        Integer stale = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM market_catalog WHERE tipo_ativo = 'GLOBAL' AND (teto_aplicavel IS NOT NULL OR margem_seguranca_pct < -50)",
+                Integer.class
+        );
+        return stale != null && stale > 0;
+    }
+
     public Optional<MarketCatalogItem> findByTicker(String ticker) {
         if (ticker == null || ticker.isBlank()) {
             return Optional.empty();
@@ -68,8 +76,8 @@ public class MarketCatalogRepository {
                     ticker, name, tipo_ativo, asset_type, sector, price, pl, pvp, dy_pct, roe_pct,
                     div_liq_ebitda, liquidez_diaria, rentabilidade_anual_pct, teto_aplicavel, teto_barsi6,
                     teto_ajustado_cdi, cdi_pct, margem_seguranca_pct, spread_ntnb_pp, verdict, score,
-                    short_summary, motivo_indisponibilidade, campos_faltantes, fonte_dados, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    short_summary, motivo_indisponibilidade, campos_faltantes, fonte_dados, updated_at, moeda
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(ticker) DO UPDATE SET
                     name = excluded.name,
                     tipo_ativo = excluded.tipo_ativo,
@@ -95,7 +103,8 @@ public class MarketCatalogRepository {
                     motivo_indisponibilidade = excluded.motivo_indisponibilidade,
                     campos_faltantes = excluded.campos_faltantes,
                     fonte_dados = excluded.fonte_dados,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    moeda = excluded.moeda
                 """;
         List<MarketCatalogItem> list = new ArrayList<>(items);
         synchronized (writeLock) {
@@ -126,6 +135,7 @@ public class MarketCatalogRepository {
                 ps.setString(24, String.join(",", item.camposFaltantes()));
                 ps.setString(25, item.fonteDados());
                 ps.setString(26, item.updatedAt());
+                ps.setString(27, item.moeda());
             });
         }
     }
@@ -264,7 +274,8 @@ public class MarketCatalogRepository {
                 rs.getString("motivo_indisponibilidade"),
                 missing,
                 rs.getString("fonte_dados"),
-                rs.getString("updated_at")
+                rs.getString("updated_at"),
+                rs.getString("moeda")
         );
     }
 

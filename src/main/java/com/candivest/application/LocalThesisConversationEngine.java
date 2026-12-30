@@ -41,6 +41,7 @@ public class LocalThesisConversationEngine {
 
     private final PortfolioService portfolioService;
     private final OpportunityScannerService scannerService;
+    private final AllocationTargetService allocationTargetService;
     private final ThesisConfig thesisConfig;
 
     private final Map<String, SessionMemory> sessions = new ConcurrentHashMap<>();
@@ -48,10 +49,12 @@ public class LocalThesisConversationEngine {
     public LocalThesisConversationEngine(
             PortfolioService portfolioService,
             OpportunityScannerService scannerService,
+            AllocationTargetService allocationTargetService,
             ThesisConfig thesisConfig
     ) {
         this.portfolioService = portfolioService;
         this.scannerService = scannerService;
+        this.allocationTargetService = allocationTargetService;
         this.thesisConfig = thesisConfig;
     }
 
@@ -318,7 +321,7 @@ public class LocalThesisConversationEngine {
                     item.inPortfolio(), item.precoAtual(), item.verdict(), item.score(),
                     item.dyPct(), item.margemSegurancaPct(),
                     BigDecimal.valueOf(share * 100).setScale(2, RoundingMode.HALF_UP), amount, cotas,
-                    item.fonteDados(), item.camposFaltantes()
+                    item.fonteDados(), item.camposFaltantes(), item.moeda()
             ));
         }
         return result;
@@ -334,6 +337,7 @@ public class LocalThesisConversationEngine {
             case TESOURO_SELIC -> "Tesouro Direto";
             case RENDA_FIXA -> "Renda Fixa";
             case FUNDO -> "Fundo";
+            case GLOBAL -> "Global USD";
         };
         return String.format(PT_BR,
                 "• **%s** (%s · %s) — **COMPRAR** | Score **%d/100** | Preço **R$ %.2f** | DY **%.2f%%** | Margem **%+.1f%%** | **Aporte: R$ %.2f** (%d cotas)",
@@ -474,6 +478,19 @@ public class LocalThesisConversationEngine {
     }
 
     private AiChatResponse answerPortfolioOrOpenConversation(String sessionId, SessionMemory mem, String qNorm, String rawQuestion) {
+        if (qNorm.contains("meta") || qNorm.contains("alvo") || qNorm.contains("hibrid") || qNorm.contains("rebalance")) {
+            var targets = allocationTargetService.getTargets();
+            String lines = targets.metas().stream()
+                    .filter(m -> m.percentualAlvo().signum() > 0 || m.percentualAtual().signum() > 0)
+                    .map(m -> String.format(PT_BR, "• **%s**: alvo **%.1f%%** | atual **%.1f%%** (desvio **%+.1f p.p.**)",
+                            m.classe(), m.percentualAlvo().doubleValue(), m.percentualAtual().doubleValue(), m.desvioPp().doubleValue()))
+                    .collect(Collectors.joining("\n"));
+            String tipoLabel = targets.personalizada() ? "personalizadas" : "padrao CandInvest";
+            String text = "Suas metas de alocacao (" + tipoLabel + "):\n\n" + lines
+                    + "\n\nNo modo **HIBRIDO**, o motor de aporte respeita essas metas de classe e escolhe os melhores ativos dentro de cada uma pela nota deterministica da tese Java.";
+            return finalizeReply(sessionId, mem, Intent.PORTFOLIO_TOPIC, text, "METAS", List.of("get_allocation_targets"), rawQuestion);
+        }
+
         PortfolioSummary p = portfolioService.getConsolidatedPortfolio(null);
         if (p.assets().isEmpty()) {
             String emptyMsg = String.format(PT_BR,

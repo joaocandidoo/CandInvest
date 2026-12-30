@@ -1,12 +1,17 @@
 package com.candivest.application;
 
+import com.candivest.domain.model.AllocationMode;
 import com.candivest.domain.model.AssetFundamentals;
 import com.candivest.domain.model.AssetType;
+import com.candivest.domain.model.MarketCatalogItem;
 import com.candivest.domain.model.OpportunitiesNowResponse;
 import com.candivest.domain.model.PortfolioPosition;
 import com.candivest.domain.model.ThesisEvaluation;
 import com.candivest.domain.model.TipoAtivo;
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import com.candivest.domain.model.Verdict;
 import com.candivest.domain.service.PositionCalculator;
 import com.candivest.domain.service.ThesisEngine;
@@ -48,6 +53,8 @@ public class OpportunityScannerService {
     private final ThesisEngine thesisEngine;
     private final RadarProperties radarProperties;
     private final MarketCatalogService marketCatalogService;
+    private final AllocationTargetService allocationTargetService;
+    private final FxRateService fxRateService;
 
     private volatile CachedRadar cachedFullRadar;
 
@@ -58,7 +65,9 @@ public class OpportunityScannerService {
             MarketDataProvider marketDataProvider,
             ThesisEngine thesisEngine,
             RadarProperties radarProperties,
-            MarketCatalogService marketCatalogService
+            MarketCatalogService marketCatalogService,
+            AllocationTargetService allocationTargetService,
+            FxRateService fxRateService
     ) {
         this.fundamentalRepository = fundamentalRepository;
         this.tradeRepository = tradeRepository;
@@ -67,6 +76,8 @@ public class OpportunityScannerService {
         this.thesisEngine = thesisEngine;
         this.radarProperties = radarProperties;
         this.marketCatalogService = marketCatalogService;
+        this.allocationTargetService = allocationTargetService;
+        this.fxRateService = fxRateService;
     }
 
     public record RadarCandidate(
@@ -236,25 +247,37 @@ public class OpportunityScannerService {
             boolean inPortfolio, BigDecimal precoAtual, Verdict verdict, int score,
             BigDecimal dyPct, BigDecimal margemSegurancaPct,
             BigDecimal percentualAporte, BigDecimal valorSugerido, int cotasSugeridas,
-            String fonteDados, List<String> camposFaltantes
+            String fonteDados, List<String> camposFaltantes, String moeda
     ) {}
 
     public record AporteSugestaoResponse(
             BigDecimal valorAporte, List<String> tiposAtivo, String ordenarPor, boolean apenasComprar,
             boolean incluirForaDaCarteira, int qtdOpcoes, int totalElegiveis, int totalRetornado,
-            BigDecimal totalDistribuido, String aviso, List<AporteItem> sugestoes
+            BigDecimal totalDistribuido, String aviso, List<AporteItem> sugestoes,
+            String modoAlocacao, String moeda, BigDecimal fxRateUsdBrl,
+            Map<String, BigDecimal> alocacaoPorClasse
     ) {}
 
-    // Motor de aporte conectado ao market_catalog: filtra por classe -> carteira -> veredito, ordena, limita (qtdOpcoes; 0 = todas)
-    // e divide o valor proporcionalmente ao score entre os ativos retornados (soma exata = valor do aporte).
     public AporteSugestaoResponse sugerirAporte(
             BigDecimal valor, List<String> tiposAtivo, Integer qtdOpcoes, String ordenarPor,
             Boolean apenasComprar, Boolean incluirForaDaCarteira
+    ) {
+        return sugerirAporte(valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira,
+                "TESE_AUTO", "BRL");
+    }
+
+    // Motor de aporte conectado ao market_catalog com 3 modos: TESE_AUTO, METAS_USUARIO e HIBRIDO.
+    public AporteSugestaoResponse sugerirAporte(
+            BigDecimal valor, List<String> tiposAtivo, Integer qtdOpcoes, String ordenarPor,
+            Boolean apenasComprar, Boolean incluirForaDaCarteira, String modoAlocacaoParam, String moedaParam
     ) {
         if (valor == null || valor.signum() <= 0) {
             throw new IllegalArgumentException("Informe um valor de aporte maior que zero.");
         }
         EnumSet<TipoAtivo> allowed = MarketCatalogService.parseTiposAtivo(tiposAtivo);
+        AllocationMode mode = AllocationMode.parse(modoAlocacaoParam);
+        String targetCurrency = fxRateService.normalizeCurrency(moedaParam);
+        BigDecimal usdBrl = fxRateService.getUsdBrlRate().rate();
 
         String sortKey = ordenarPor == null || ordenarPor.isBlank() ? "SCORE" : ordenarPor.trim().toUpperCase();
         if (!Set.of("SCORE", "MARGEM_SEGURANCA", "DY", "RENTABILIDADE", "LIQUIDEZ", "PVP", "PL").contains(sortKey)) {
@@ -264,50 +287,164 @@ public class OpportunityScannerService {
         boolean outside = incluirForaDaCarteira == null || incluirForaDaCarteira;
         int qtd = qtdOpcoes == null ? 5 : Math.max(0, Math.min(qtdOpcoes, 100));
 
-        List<com.candivest.domain.model.MarketCatalogItem> eligible = marketCatalogService
-                .queryForContribution(allowed, onlyBuy, sortKey)
+        List<MarketCatalogItem> eligible = marketCatalogService
+                .queryForContribution(allowed, mode == AllocationMode.METAS_USUARIO ? false : onlyBuy, sortKey)
                 .stream()
                 .filter(c -> outside || c.inPortfolio())
                 .filter(c -> c.price() != null && c.price().signum() > 0)
                 .toList();
 
+        if (mode == AllocationMode.METAS_USUARIO && onlyBuy) {
+            List<MarketCatalogItem> buyOnly = eligible.stream().filter(c -> c.verdict() == Verdict.COMPRAR).toList();
+            if (!buyOnly.isEmpty()) {
+                eligible = buyOnly;
+            }
+        }
+
         int totalElegiveis = eligible.size();
-        int maxByCents = valor.movePointRight(2).intValue();
+        BigDecimal valorScaled = valor.setScale(2, RoundingMode.HALF_UP);
+        int maxByCents = valorScaled.movePointRight(2).intValue();
         int effectiveLimit = qtd == 0 ? eligible.size() : Math.min(qtd, eligible.size());
         if (maxByCents > 0) {
             effectiveLimit = Math.min(effectiveLimit, maxByCents);
         }
-        List<com.candivest.domain.model.MarketCatalogItem> chosen = eligible.subList(0, effectiveLimit);
 
-        List<AporteItem> items = new java.util.ArrayList<>();
+        List<AporteItem> items = new ArrayList<>();
+        Map<String, BigDecimal> alocacaoPorClasse = new LinkedHashMap<>();
         BigDecimal distributed = BigDecimal.ZERO;
-        BigDecimal valorScaled = valor.setScale(2, RoundingMode.HALF_UP);
-        double totalWeight = chosen.stream().mapToDouble(c -> Math.max(1, c.score())).sum();
-        for (int i = 0; i < chosen.size(); i++) {
-            var c = chosen.get(i);
-            double share = Math.max(1, c.score()) / totalWeight;
-            BigDecimal amount = i == chosen.size() - 1
-                    ? valorScaled.subtract(distributed).setScale(2, RoundingMode.HALF_UP)
-                    : valorScaled.multiply(BigDecimal.valueOf(share)).setScale(2, RoundingMode.HALF_UP);
-            if (amount.compareTo(BigDecimal.ZERO) <= 0) {
-                continue;
+
+        if (mode == AllocationMode.TESE_AUTO || eligible.isEmpty()) {
+            List<MarketCatalogItem> chosen = eligible.subList(0, effectiveLimit);
+            double totalWeight = chosen.stream().mapToDouble(c -> Math.max(1, c.score())).sum();
+            for (int i = 0; i < chosen.size(); i++) {
+                MarketCatalogItem c = chosen.get(i);
+                double share = Math.max(1, c.score()) / totalWeight;
+                BigDecimal amount = i == chosen.size() - 1
+                        ? valorScaled.subtract(distributed).setScale(2, RoundingMode.HALF_UP)
+                        : valorScaled.multiply(BigDecimal.valueOf(share)).setScale(2, RoundingMode.HALF_UP);
+                if (amount.compareTo(BigDecimal.ZERO) <= 0) continue;
+                distributed = distributed.add(amount);
+                alocacaoPorClasse.merge(c.tipoAtivo().name(), amount, BigDecimal::add);
+                items.add(buildAporteItem(c, amount, share * 100.0, targetCurrency, usdBrl));
             }
-            distributed = distributed.add(amount);
-            int cotas = c.price().signum() > 0
-                    ? amount.divide(c.price(), 0, RoundingMode.DOWN).intValue() : 0;
-            items.add(new AporteItem(
-                    c.ticker(), c.name(), c.tipoAtivo(), c.assetType(), c.sector(),
-                    c.inPortfolio(), c.price(), c.verdict(), c.score(),
-                    c.dyPct() != null ? c.dyPct() : BigDecimal.ZERO,
-                    c.margemSegurancaPct() != null ? c.margemSegurancaPct() : BigDecimal.ZERO,
-                    BigDecimal.valueOf(share * 100).setScale(2, RoundingMode.HALF_UP), amount, cotas,
-                    c.fonteDados(), c.camposFaltantes()));
+        } else {
+            // METAS_USUARIO e HIBRIDO: prioriza classes mais abaixo do percentual-alvo definido pelo usuario.
+            var targetsResp = allocationTargetService.getTargets();
+            Map<TipoAtivo, List<MarketCatalogItem>> byClass = new EnumMap<>(TipoAtivo.class);
+            for (MarketCatalogItem c : eligible) {
+                byClass.computeIfAbsent(c.tipoAtivo(), k -> new ArrayList<>()).add(c);
+            }
+            Map<TipoAtivo, BigDecimal> classWeights = new EnumMap<>(TipoAtivo.class);
+            BigDecimal weightSum = BigDecimal.ZERO;
+            for (AllocationTargetService.TargetItem ti : targetsResp.metas()) {
+                TipoAtivo classe = TipoAtivo.valueOf(ti.classe());
+                if (!byClass.containsKey(classe)) continue;
+                BigDecimal deficit = ti.percentualAlvo().subtract(ti.percentualAtual());
+                if (deficit.compareTo(BigDecimal.ZERO) > 0) {
+                    classWeights.put(classe, deficit);
+                    weightSum = weightSum.add(deficit);
+                }
+            }
+            if (weightSum.compareTo(BigDecimal.ZERO) <= 0) {
+                for (AllocationTargetService.TargetItem ti : targetsResp.metas()) {
+                    TipoAtivo classe = TipoAtivo.valueOf(ti.classe());
+                    if (!byClass.containsKey(classe)) continue;
+                    if (ti.percentualAlvo().compareTo(BigDecimal.ZERO) > 0) {
+                        classWeights.put(classe, ti.percentualAlvo());
+                        weightSum = weightSum.add(ti.percentualAlvo());
+                    }
+                }
+            }
+            if (weightSum.compareTo(BigDecimal.ZERO) <= 0) {
+                for (TipoAtivo classe : byClass.keySet()) {
+                    classWeights.put(classe, BigDecimal.ONE);
+                    weightSum = weightSum.add(BigDecimal.ONE);
+                }
+            }
+
+            List<Map.Entry<TipoAtivo, BigDecimal>> orderedClasses = classWeights.entrySet().stream()
+                    .sorted(Map.Entry.<TipoAtivo, BigDecimal>comparingByValue().reversed())
+                    .toList();
+
+            // Seleciona ate effectiveLimit melhores ativos respeitando classes priorizadas.
+            List<MarketCatalogItem> chosen = new ArrayList<>();
+            Map<TipoAtivo, BigDecimal> assetWeights = new LinkedHashMap<>();
+            Map<TipoAtivo, List<MarketCatalogItem>> chosenByClass = new EnumMap<>(TipoAtivo.class);
+            int remaining = effectiveLimit;
+            int idxClass = 0;
+            while (remaining > 0 && idxClass < orderedClasses.size() * 2) {
+                TipoAtivo classe = orderedClasses.get(idxClass % orderedClasses.size()).getKey();
+                List<MarketCatalogItem> pool = byClass.get(classe);
+                List<MarketCatalogItem> already = chosenByClass.computeIfAbsent(classe, k -> new ArrayList<>());
+                if (already.size() < pool.size()) {
+                    MarketCatalogItem next = pool.get(already.size());
+                    already.add(next);
+                    chosen.add(next);
+                    remaining--;
+                }
+                idxClass++;
+            }
+
+            BigDecimal activeClassWeightSum = chosenByClass.keySet().stream()
+                    .map(c -> classWeights.getOrDefault(c, BigDecimal.ZERO))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+
+            List<BigDecimal> rawShares = new ArrayList<>(chosen.size());
+            BigDecimal rawShareSum = BigDecimal.ZERO;
+            for (MarketCatalogItem c : chosen) {
+                BigDecimal cw = activeClassWeightSum.compareTo(BigDecimal.ZERO) > 0
+                        ? classWeights.getOrDefault(c.tipoAtivo(), BigDecimal.ONE)
+                                .divide(activeClassWeightSum, 8, RoundingMode.HALF_UP)
+                        : BigDecimal.ONE.divide(BigDecimal.valueOf(Math.max(1, chosen.size())), 8, RoundingMode.HALF_UP);
+                List<MarketCatalogItem> siblings = chosenByClass.get(c.tipoAtivo());
+                BigDecimal intraShare;
+                if (mode == AllocationMode.HIBRIDO) {
+                    double sibScoreSum = siblings.stream().mapToDouble(s -> Math.max(1, s.score())).sum();
+                    intraShare = BigDecimal.valueOf(Math.max(1, c.score()) / sibScoreSum);
+                } else {
+                    intraShare = BigDecimal.ONE.divide(BigDecimal.valueOf(siblings.size()), 8, RoundingMode.HALF_UP);
+                }
+                BigDecimal w = cw.multiply(intraShare);
+                rawShares.add(w);
+                rawShareSum = rawShareSum.add(w);
+            }
+
+            for (int i = 0; i < chosen.size(); i++) {
+                MarketCatalogItem c = chosen.get(i);
+                BigDecimal shareBd = rawShareSum.compareTo(BigDecimal.ZERO) > 0
+                        ? rawShares.get(i).divide(rawShareSum, 8, RoundingMode.HALF_UP)
+                        : BigDecimal.ZERO;
+                BigDecimal amount = i == chosen.size() - 1
+                        ? valorScaled.subtract(distributed).setScale(2, RoundingMode.HALF_UP)
+                        : valorScaled.multiply(shareBd).setScale(2, RoundingMode.HALF_UP);
+                if (amount.compareTo(BigDecimal.ZERO) <= 0) continue;
+                distributed = distributed.add(amount);
+                alocacaoPorClasse.merge(c.tipoAtivo().name(), amount, BigDecimal::add);
+                items.add(buildAporteItem(c, amount, shareBd.doubleValue() * 100.0, targetCurrency, usdBrl));
+            }
         }
 
         String aviso = items.isEmpty() ? "Nenhum ativo elegivel para os filtros informados." : null;
-        return new AporteSugestaoResponse(valor.setScale(2, RoundingMode.HALF_UP),
+        return new AporteSugestaoResponse(valorScaled,
                 allowed.stream().map(Enum::name).toList(), sortKey, onlyBuy, outside, qtd,
-                totalElegiveis, items.size(), distributed, aviso, items);
+                totalElegiveis, items.size(), distributed, aviso, items,
+                mode.name(), targetCurrency, usdBrl, alocacaoPorClasse);
+    }
+
+    private AporteItem buildAporteItem(
+            MarketCatalogItem c, BigDecimal amountTarget, double sharePct, String targetCurrency, BigDecimal usdBrl
+    ) {
+        BigDecimal priceTarget = fxRateService.convertWithRate(c.price(), c.moeda(), targetCurrency, usdBrl);
+        int cotas = priceTarget.signum() > 0
+                ? amountTarget.divide(priceTarget, 0, RoundingMode.DOWN).intValue() : 0;
+        return new AporteItem(
+                c.ticker(), c.name(), c.tipoAtivo(), c.assetType(), c.sector(),
+                c.inPortfolio(), priceTarget, c.verdict(), c.score(),
+                c.dyPct() != null ? c.dyPct() : BigDecimal.ZERO,
+                c.margemSegurancaPct() != null ? c.margemSegurancaPct() : BigDecimal.ZERO,
+                BigDecimal.valueOf(sharePct).setScale(2, RoundingMode.HALF_UP), amountTarget, cotas,
+                c.fonteDados(), c.camposFaltantes(), c.moeda()
+        );
     }
 
     private static int verdictRank(Verdict v) {

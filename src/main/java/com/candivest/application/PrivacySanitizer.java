@@ -65,7 +65,24 @@ public class PrivacySanitizer {
                 "concentrationAlerts", summary.concentrationAlerts()
         ));
         payload.put("portfolioDividendYieldPct", summary.portfolioDividendYieldPct());
+        payload.put("currency", summary.moeda());
+        payload.put("fxRateUsdBrl", summary.fxRateUsdBrl());
         payload.put("assets", publicAssets);
+        return payload;
+    }
+
+    public Map<String, Object> toPublicPortfolioContext(
+            PortfolioSummary summary,
+            ThesisConfig config,
+            AllocationTargetService.AllocationTargetsResponse allocationTargets
+    ) {
+        Map<String, Object> payload = toPublicPortfolioContext(summary, config);
+        if (allocationTargets != null) {
+            payload.put("allocationTargets", Map.of(
+                    "personalizada", allocationTargets.personalizada(),
+                    "metas", allocationTargets.metas()
+            ));
+        }
         return payload;
     }
 }

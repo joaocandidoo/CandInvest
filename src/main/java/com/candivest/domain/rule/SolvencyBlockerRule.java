@@ -37,6 +37,9 @@ public class SolvencyBlockerRule implements ThesisRule {
             blockers.add("emissao recorrente de acoes diluindo o acionista");
         }
 
+        if (asset.assetType().isGlobal()) {
+            return evaluateGlobalSafety(asset, config, blockers);
+        }
         if (asset.assetType().isFii()) {
             return evaluateFiiSafety(asset, config, blockers);
         }
@@ -44,6 +47,50 @@ public class SolvencyBlockerRule implements ThesisRule {
             return evaluateFinancialSector(asset, blockers);
         }
         return evaluateRegularStock(asset, config, blockers);
+    }
+
+    private RuleResult evaluateGlobalSafety(AssetFundamentals asset, ThesisConfig config, List<String> blockers) {
+        if (asset.assetType() == AssetType.ETF_US) {
+            return new RuleResult("Seguranca", "Seguranca Global (ETF USD)",
+                    String.format(PT_BR, "Liq. US$ %.1f mi/dia", asset.dailyLiquidity() / 1_000_000.0),
+                    RuleStatus.APROVADO, asset.dailyLiquidity() >= 10_000_000.0 ? 85 : 68,
+                    "ETF global liquido em dolar.", "Tese Global USD");
+        }
+        if (asset.assetType() == AssetType.REIT_US) {
+            if (!asset.financialSector() && asset.netDebtToEbitda() > 8.0) {
+                blockers.add(String.format(PT_BR, "Div. Liq./EBITDA em %.2fx acima do teto de REITs (8,0x)", asset.netDebtToEbitda()));
+            }
+            if (!blockers.isEmpty()) {
+                return new RuleResult("Seguranca", "Seguranca REIT Global (USD)",
+                        String.format(PT_BR, "Div/EBITDA %.2fx", asset.netDebtToEbitda()),
+                        RuleStatus.BLOQUEADO, 0, "Bloqueio acionado: " + String.join("; ", blockers) + ".", "Tese Global USD");
+            }
+            return new RuleResult("Seguranca", "Seguranca REIT Global (USD)",
+                    String.format(PT_BR, "Div/EBITDA %.2fx | Liq. US$ %.0f mi", asset.netDebtToEbitda(), asset.dailyLiquidity() / 1_000_000.0),
+                    RuleStatus.APROVADO, 82,
+                    "Alavancagem sob controle para padrao de REITs americanos.", "Tese Global USD");
+        }
+        if (asset.financialSector()) {
+            return evaluateFinancialSector(asset, blockers);
+        }
+        if (asset.isMissing(AssetFundamentals.DIV_LIQ_EBITDA) && blockers.isEmpty()) {
+            return Inconclusive.of("Seguranca", "Seguranca Global (Munger USD)", "Div. Liq./EBITDA", "Tese Global USD");
+        }
+        if (asset.netDebtToEbitda() > config.acoes().dividaEbitdaBloqueio()) {
+            blockers.add(String.format(PT_BR, "Div. Liq./EBITDA em %.2fx acima do bloqueio de %.1fx",
+                    asset.netDebtToEbitda(), config.acoes().dividaEbitdaBloqueio()));
+        }
+        if (!blockers.isEmpty()) {
+            return new RuleResult("Seguranca", "Seguranca Global (Munger USD)",
+                    String.format(PT_BR, "Div/EBITDA %.2fx", asset.netDebtToEbitda()),
+                    RuleStatus.BLOQUEADO, 0, "Compra bloqueada: " + String.join("; ", blockers) + ".", "Tese Global USD");
+        }
+        int score = asset.netDebtToEbitda() <= 1.5 ? 88 : (asset.netDebtToEbitda() <= 2.5 ? 78 : 68);
+        return new RuleResult("Seguranca", "Seguranca Global (Munger USD)",
+                String.format(PT_BR, "Div/EBITDA %.2fx", asset.netDebtToEbitda()),
+                RuleStatus.APROVADO, score,
+                asset.netDebtToEbitda() < 0 ? "Opera com caixa liquido em USD." : "Alavancagem controlada em USD.",
+                "Tese Global USD");
     }
 
     private RuleResult evaluateFiiSafety(AssetFundamentals asset, ThesisConfig config, List<String> blockers) {

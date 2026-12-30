@@ -28,7 +28,7 @@ public class PositionCalculator {
         for (TradeRecord trade : ordered) {
             PositionState state = byTicker.computeIfAbsent(
                     trade.ticker(),
-                    k -> new PositionState(trade.ticker(), trade.assetType())
+                    k -> new PositionState(trade.ticker(), trade.assetType(), trade.moeda())
             );
             state.apply(trade);
         }
@@ -42,14 +42,18 @@ public class PositionCalculator {
     private static final class PositionState {
         private final String ticker;
         private final AssetType assetType;
+        private final String moeda;
         private BigDecimal quantity = BigDecimal.ZERO;
         private BigDecimal totalCost = BigDecimal.ZERO;
         private BigDecimal realizedPnl = BigDecimal.ZERO;
         private BigDecimal dividends12m = BigDecimal.ZERO;
 
-        private PositionState(String ticker, AssetType assetType) {
+        private PositionState(String ticker, AssetType assetType, String moeda) {
             this.ticker = ticker;
             this.assetType = assetType;
+            this.moeda = (moeda == null || moeda.isBlank())
+                    ? (assetType != null && assetType.isGlobal() ? "USD" : "BRL")
+                    : moeda.trim().toUpperCase();
         }
 
         private void apply(TradeRecord t) {
@@ -102,7 +106,8 @@ public class PositionCalculator {
                     averagePrice().setScale(2, RoundingMode.HALF_UP),
                     totalCost.setScale(2, RoundingMode.HALF_UP),
                     realizedPnl.setScale(2, RoundingMode.HALF_UP),
-                    dividends12m.setScale(2, RoundingMode.HALF_UP)
+                    dividends12m.setScale(2, RoundingMode.HALF_UP),
+                    moeda
             );
         }
     }

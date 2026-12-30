@@ -47,7 +47,7 @@
             </li>
             <li>
               <span class="pillar-dot">II</span>
-              <div><strong>Cadastro em 1 Passo ou Planilha B3:</strong> digite apenas o ticker ou arraste seu CSV/Excel com deteccao automatica de colunas.</div>
+              <div><strong>Cadastro em Lote ou Planilha B3:</strong> adicione varios ativos de uma vez com cotacao automatica ou arraste seu CSV/Excel.</div>
             </li>
             <li>
               <span class="pillar-dot">III</span>
@@ -112,7 +112,7 @@
   </div>
 
   <!-- =====================================================================
-       PAINEL AUTENTICADO CANDINVEST
+       PAINEL AUTENTICADO CANDINVEST (100% LARGURA UTIL)
        ===================================================================== -->
   <div id="app-shell" class="hidden">
     <header class="topbar">
@@ -139,14 +139,14 @@
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7c8794" stroke-width="2">
               <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
-            <input id="search-input" type="text" placeholder="Consultar ativo na B3 (ex: ITUB4, PETR4, XPML11)..." autocomplete="off" />
+            <input id="search-input" type="text" placeholder="Consultar ativo na B3 ou Global (ex: ITUB4, XPML11, AAPL)..." autocomplete="off" />
             <button class="gold-btn" type="submit">Analisar</button>
           </form>
         </div>
 
         <div class="top-actions">
           <button id="btn-open-assets-modal" class="primary-btn" type="button" data-open-add-modal="quick">
-            + Adicionar / Importar Ativos
+            + Adicionar Ativos
           </button>
           <button id="btn-explain" class="ghost-btn" type="button" title="Gerar parecer executivo da carteira">
             Parecer Executivo
@@ -160,7 +160,7 @@
       </div>
     </header>
 
-    <div class="workspace">
+    <div class="workspace workspace-full">
       <main>
         <div id="status-toast" class="status-toast"></div>
 
@@ -221,7 +221,7 @@
         <div id="home-view">
           <div class="nav-bar-row">
             <nav class="main-tabs" id="main-tabs" aria-label="Secoes do painel">
-              <button type="button" class="nav-tab active" data-nav-tab="overview">Visao Geral</button>
+              <button type="button" class="nav-tab active" data-nav-tab="overview">Visão Geral</button>
               <button type="button" class="nav-tab" data-nav-tab="opportunities">
                 Oportunidades <span class="tab-count" id="tab-opp-count">0</span>
               </button>
@@ -232,7 +232,7 @@
             </nav>
 
             <div class="quick-tickers">
-              <span>B3 rapida:</span>
+              <span>B3 rápida:</span>
               <button type="button" class="chip-btn" data-ticker="ITUB4">ITUB4</button>
               <button type="button" class="chip-btn" data-ticker="PETR4">PETR4</button>
               <button type="button" class="chip-btn" data-ticker="BBSE3">BBSE3</button>
@@ -241,21 +241,54 @@
             </div>
           </div>
 
-          <!-- ABA 1: VISAO GERAL -->
+          <!-- =============================================================
+               ABA 1: VISAO GERAL (100% LARGURA + EVOLUCAO + ROSCA + APORTE)
+               ============================================================= -->
           <section id="tab-overview" class="tab-pane">
             <div id="alerts-box"></div>
             <div class="kpis" id="kpis"></div>
 
+            <!-- Linha 1: Grafico de Evolucao Patrimonial (Largura Total) -->
+            <div class="card evolution-card" style="margin-top: 18px;">
+              <div class="section-head">
+                <div>
+                  <div class="evo-title-row">
+                    <h2 class="card-title">Evolução Patrimonial</h2>
+                    <span class="evo-delta-badge tabular hidden" id="overview-evo-delta"></span>
+                  </div>
+                  <span class="section-hint">Patrimônio consolidado vs. custo das posições no período</span>
+                </div>
+                <div class="evo-controls">
+                  <div class="period-pills" data-evo-scope="overview">
+                    <button type="button" class="chip-btn" data-evo-period="1M">1M</button>
+                    <button type="button" class="chip-btn" data-evo-period="3M">3M</button>
+                    <button type="button" class="chip-btn" data-evo-period="6M">6M</button>
+                    <button type="button" class="chip-btn active" data-evo-period="1A">1A</button>
+                    <button type="button" class="chip-btn" data-evo-period="2A">2A</button>
+                    <button type="button" class="chip-btn" data-evo-period="MAX">MAX</button>
+                  </div>
+                </div>
+              </div>
+              <div class="chart-legend">
+                <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#d4af6a"></i>Patrimônio</span>
+                <span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#64748b"></i>Custo das Posições</span>
+              </div>
+              <div class="chart-container chart-container-lg" id="overview-evolution-chart">
+                <div class="chart-empty">Carregando evolução patrimonial...</div>
+              </div>
+            </div>
+
+            <!-- Linha 2: Rosca Interativa de Alocacao & Vereditos + Simulador de Aporte -->
             <div class="overview-grid">
-              <!-- Card Esquerdo: Resumo de Alocacao & Saude da Carteira -->
+              <!-- Card Esquerdo: Rosca Interativa + Vereditos -->
               <div class="card" id="allocation-summary-box"></div>
 
-              <!-- Card Direito: Simulador Moderno de Aporte em R$ (sem input numerico feio) -->
+              <!-- Card Direito: Simulador Moderno de Aporte em R$ -->
               <div class="card">
                 <div class="section-head">
                   <div>
                     <h2 class="card-title">Simulador de Aporte Inteligente</h2>
-                    <span class="section-hint">Distribuicao DCA apenas em ativos aprovados (COMPRAR) abaixo do peso-alvo</span>
+                    <span class="section-hint">Distribuição DCA em ativos aprovados (COMPRAR) alinhados às suas metas</span>
                   </div>
                 </div>
 
@@ -290,13 +323,22 @@
                         <button type="button" class="chip-btn" data-aporte-tipo="FII">FIIs</button>
                         <button type="button" class="chip-btn" data-aporte-tipo="ETF">ETFs</button>
                         <button type="button" class="chip-btn" data-aporte-tipo="BDR">BDRs</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="GLOBAL">Global</button>
                         <button type="button" class="chip-btn" data-aporte-tipo="TESOURO_SELIC">Tesouro / Selic</button>
                         <button type="button" class="chip-btn" data-aporte-tipo="RENDA_FIXA">Renda Fixa</button>
                         <button type="button" class="chip-btn" data-aporte-tipo="FUNDO">Fundos</button>
                       </div>
                     </div>
 
-                    <div class="aporte-selects-row">
+                    <div class="aporte-selects-row aporte-selects-3">
+                      <label class="aporte-select-field">
+                        <span>Modo de Alocação</span>
+                        <select id="aporte-modo-alocacao" class="field-select">
+                          <option value="HIBRIDO" selected>Híbrido (Metas + Tese)</option>
+                          <option value="METAS_USUARIO">Metas do Usuário</option>
+                          <option value="TESE_AUTO">Tese Automática</option>
+                        </select>
+                      </label>
                       <label class="aporte-select-field">
                         <span>Qtd. opções</span>
                         <select id="aporte-qtd-opcoes" class="field-select">
@@ -338,7 +380,9 @@
             </div>
           </section>
 
-          <!-- ABA 2: EXPLORADOR DE MERCADO & OPORTUNIDADES -->
+          <!-- =============================================================
+               ABA 2: EXPLORADOR DE MERCADO & OPORTUNIDADES
+               ============================================================= -->
           <section id="tab-opportunities" class="tab-pane hidden">
             <div class="section-head">
               <div class="live-title-group">
@@ -409,6 +453,7 @@
                   <button type="button" class="chip-btn" data-opp-class="FII">FIIs <span class="chip-count" data-class-count="FII">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="ETF">ETFs <span class="chip-count" data-class-count="ETF">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="BDR">BDRs <span class="chip-count" data-class-count="BDR">0</span></button>
+                  <button type="button" class="chip-btn" data-opp-class="GLOBAL">Global <span class="chip-count" data-class-count="GLOBAL">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="TESOURO_SELIC">Tesouro / Selic <span class="chip-count" data-class-count="TESOURO_SELIC">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="RENDA_FIXA">Renda Fixa <span class="chip-count" data-class-count="RENDA_FIXA">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="FUNDO">Fundos <span class="chip-count" data-class-count="FUNDO">0</span></button>
@@ -459,59 +504,410 @@
             </div>
           </section>
 
-          <!-- ABA 3: MINHA CARTEIRA -->
+          <!-- =============================================================
+               ABA 3: MINHA CARTEIRA (7 SUB-ABAS RICAS)
+               ============================================================= -->
           <section id="tab-portfolio" class="tab-pane hidden">
             <div class="section-head">
               <div>
-                <h2>Carteira Consolidada &amp; Aporte Inteligente</h2>
-                <span class="section-hint" id="portfolio-aporte-hint">Rateio calculado para aporte de R$ 1.000,00</span>
+                <h2>Minha Carteira</h2>
+                <span class="section-hint" id="portfolio-aporte-hint">Gestão patrimonial, proventos, rentabilidade, metas e imposto de renda</span>
               </div>
               <div class="top-actions">
-                <label class="ghost-btn file-label" title="Extrair indicadores fundamentalistas de relatorio PDF">
-                  Ler Relatorio PDF
+                <label class="ghost-btn file-label" title="Extrair indicadores fundamentalistas de relatório PDF">
+                  Ler Relatório PDF
                   <input id="pdf-file" type="file" accept=".pdf,application/pdf" class="hidden" />
                 </label>
-                <button type="button" class="primary-btn" data-open-add-modal="quick">+ Adicionar / Importar</button>
+                <button type="button" class="ghost-btn" data-open-add-modal="import">Importar Planilha</button>
+                <button type="button" class="primary-btn" data-open-add-modal="quick">+ Adicionar Ativos</button>
               </div>
             </div>
 
-            <div class="filter-toolbar">
-              <div class="filter-pills" id="portfolio-filters">
-                <button type="button" class="chip-btn active" data-port-filter="ALL">Todos</button>
-                <button type="button" class="chip-btn" data-port-filter="ACAO">Acoes</button>
-                <button type="button" class="chip-btn" data-port-filter="FII">FIIs</button>
-                <button type="button" class="chip-btn" data-port-filter="COMPRAR">Liberados p/ Aporte</button>
+            <!-- Sub-abas da Carteira -->
+            <nav class="sub-tabs" id="portfolio-subtabs" aria-label="Sub-seções da carteira">
+              <button type="button" class="sub-tab active" data-port-subtab="resumo">Resumo</button>
+              <button type="button" class="sub-tab" data-port-subtab="posicoes">Posições</button>
+              <button type="button" class="sub-tab" data-port-subtab="proventos">Proventos</button>
+              <button type="button" class="sub-tab" data-port-subtab="rentabilidade">Rentabilidade</button>
+              <button type="button" class="sub-tab" data-port-subtab="metas">Alocação &amp; Metas</button>
+              <button type="button" class="sub-tab" data-port-subtab="ir">Imposto de Renda</button>
+              <button type="button" class="sub-tab" data-port-subtab="atividade">Atividade</button>
+            </nav>
+
+            <!-- SUB-ABA 3.1: RESUMO -->
+            <div id="port-pane-resumo" class="port-subpane">
+              <div class="kpis" id="port-resumo-kpis"></div>
+
+              <div class="port-two-col" style="margin-top: 16px;">
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <div class="evo-title-row">
+                        <h3 class="card-title">Evolução Patrimonial</h3>
+                        <span class="evo-delta-badge tabular hidden" id="port-resumo-evo-delta"></span>
+                      </div>
+                      <span class="section-hint">Patrimônio vs. custo investido</span>
+                    </div>
+                    <div class="period-pills" data-evo-scope="resumo">
+                      <button type="button" class="chip-btn" data-evo-period="3M">3M</button>
+                      <button type="button" class="chip-btn" data-evo-period="6M">6M</button>
+                      <button type="button" class="chip-btn active" data-evo-period="1A">1A</button>
+                      <button type="button" class="chip-btn" data-evo-period="MAX">MAX</button>
+                    </div>
+                  </div>
+                  <div class="chart-legend">
+                    <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#d4af6a"></i>Patrimônio</span>
+                    <span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#64748b"></i>Custo</span>
+                  </div>
+                  <div class="chart-container" id="port-resumo-evolution-chart">
+                    <div class="chart-empty">Carregando evolução...</div>
+                  </div>
+                </div>
+
+                <div class="card" id="port-resumo-donut-box"></div>
+              </div>
+
+              <div class="port-two-col" style="margin-top: 16px;">
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <h3 class="card-title">Próximos Proventos</h3>
+                      <span class="section-hint">Agenda prevista de dividendos e rendimentos</span>
+                    </div>
+                    <button type="button" class="text-link-btn" data-goto-port-subtab="proventos">Ver agenda →</button>
+                  </div>
+                  <div id="port-resumo-proximos-proventos"></div>
+                </div>
+
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <h3 class="card-title">Maiores Posições</h3>
+                      <span class="section-hint">Concentração por ativo na carteira</span>
+                    </div>
+                    <button type="button" class="text-link-btn" data-goto-port-subtab="posicoes">Todas as posições →</button>
+                  </div>
+                  <div id="port-resumo-maiores-posicoes"></div>
+                </div>
               </div>
             </div>
 
-            <div id="portfolio-empty-state" class="card empty-state hidden">
-              <h3>Sua carteira ainda nao possui ativos cadastrados</h3>
-              <p>Adicione seus investimentos em 1 passo digitando apenas o ticker (ex: PETR4, MXRF11) ou arraste seu extrato CSV/Excel da B3.</p>
-              <button type="button" class="primary-btn" data-open-add-modal="quick">+ Cadastrar Meu Primeiro Ativo</button>
+            <!-- SUB-ABA 3.2: POSICOES -->
+            <div id="port-pane-posicoes" class="port-subpane hidden">
+              <div class="filter-toolbar">
+                <div class="filter-pills" id="portfolio-filters">
+                  <button type="button" class="chip-btn active" data-port-filter="ALL">Todos</button>
+                  <button type="button" class="chip-btn" data-port-filter="ACAO">Ações</button>
+                  <button type="button" class="chip-btn" data-port-filter="FII">FIIs</button>
+                  <button type="button" class="chip-btn" data-port-filter="ETF">ETFs</button>
+                  <button type="button" class="chip-btn" data-port-filter="BDR">BDRs</button>
+                  <button type="button" class="chip-btn" data-port-filter="GLOBAL">Global</button>
+                  <button type="button" class="chip-btn" data-port-filter="RENDA_FIXA">Renda Fixa</button>
+                  <button type="button" class="chip-btn" data-port-filter="COMPRAR">Liberados p/ Aporte</button>
+                </div>
+                <div class="opp-search-wrap port-search-wrap">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7c8794" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input id="port-search-input" type="text" placeholder="Filtrar por ticker, nome ou setor..." autocomplete="off" />
+                </div>
+              </div>
+
+              <div id="portfolio-empty-state" class="card empty-state hidden">
+                <h3>Sua carteira ainda não possui ativos cadastrados</h3>
+                <p>Adicione vários investimentos de uma vez com busca automática de cotação ou arraste seu extrato CSV/Excel da B3.</p>
+                <button type="button" class="primary-btn" data-open-add-modal="quick">+ Cadastrar Meu Primeiro Ativo</button>
+              </div>
+
+              <div class="table-wrap" id="portfolio-table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Ativo</th>
+                      <th>Classe</th>
+                      <th class="num">Qtd</th>
+                      <th class="num">PM (RFB)</th>
+                      <th class="num">Atual</th>
+                      <th class="num">Posição / Peso</th>
+                      <th class="num">Teto Tese</th>
+                      <th class="num">Margem / Spread</th>
+                      <th class="num">Nota</th>
+                      <th>Veredito</th>
+                      <th class="num">Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody id="portfolio-body"></tbody>
+                </table>
+              </div>
             </div>
 
-            <div class="table-wrap" id="portfolio-table-wrap">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Ativo</th>
-                    <th>Classe</th>
-                    <th class="num">Qtd</th>
-                    <th class="num">PM (RFB)</th>
-                    <th class="num">Atual</th>
-                    <th class="num">Teto Tese</th>
-                    <th class="num">Margem / Spread</th>
-                    <th class="num">Nota</th>
-                    <th>Veredito</th>
-                    <th class="num">Aporte Sugerido</th>
-                  </tr>
-                </thead>
-                <tbody id="portfolio-body"></tbody>
-              </table>
+            <!-- SUB-ABA 3.3: PROVENTOS -->
+            <div id="port-pane-proventos" class="port-subpane hidden">
+              <div class="kpis" id="proventos-kpis"></div>
+
+              <div class="port-two-col" style="margin-top: 16px;">
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <h3 class="card-title">Calendário de Próximos Proventos</h3>
+                      <span class="section-hint">Pagamentos anunciados e previstos para suas posições</span>
+                    </div>
+                  </div>
+                  <div id="proventos-agenda-list"></div>
+                </div>
+
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <h3 class="card-title">Histórico de Proventos Recebidos</h3>
+                      <span class="section-hint">Evolução mensal em R$ nos últimos 12 meses</span>
+                    </div>
+                  </div>
+                  <div class="chart-container" id="proventos-history-chart">
+                    <div class="chart-empty">Carregando histórico de proventos...</div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card" style="margin-top: 16px;">
+                <div class="section-head">
+                  <div>
+                    <h3 class="card-title">Proventos por Ativo</h3>
+                    <span class="section-hint">Detalhamento de renda recebida e Yield on Cost individual</span>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Ativo</th>
+                        <th>Classe</th>
+                        <th class="num">Recebido 12m</th>
+                        <th class="num">Média Mensal</th>
+                        <th class="num">Yield on Cost</th>
+                        <th class="num">Participação</th>
+                      </tr>
+                    </thead>
+                    <tbody id="proventos-por-ativo-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-ABA 3.4: RENTABILIDADE -->
+            <div id="port-pane-rentabilidade" class="port-subpane hidden">
+              <div class="section-head">
+                <div>
+                  <h3 class="card-title">Rentabilidade &amp; Retorno Acumulado</h3>
+                  <span class="section-hint">Comparativo entre patrimônio, custo aplicado, lucro/prejuízo e retorno percentual</span>
+                </div>
+                <div class="period-pills" data-evo-scope="rentabilidade">
+                  <button type="button" class="chip-btn" data-evo-period="1M">1M</button>
+                  <button type="button" class="chip-btn" data-evo-period="3M">3M</button>
+                  <button type="button" class="chip-btn" data-evo-period="6M">6M</button>
+                  <button type="button" class="chip-btn active" data-evo-period="1A">1A</button>
+                  <button type="button" class="chip-btn" data-evo-period="2A">2A</button>
+                  <button type="button" class="chip-btn" data-evo-period="MAX">MAX</button>
+                </div>
+              </div>
+
+              <div class="kpis" id="rentabilidade-kpis"></div>
+
+              <div class="port-two-col" style="margin-top: 16px;">
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <h3 class="card-title">Evolução Patrimonial vs. Custo</h3>
+                      <span class="section-hint">Curva de patrimônio consolidado sobre capital aportado</span>
+                    </div>
+                  </div>
+                  <div class="chart-legend">
+                    <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#d4af6a"></i>Patrimônio</span>
+                    <span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#64748b"></i>Custo</span>
+                  </div>
+                  <div class="chart-container chart-container-lg" id="rentabilidade-evo-chart"></div>
+                </div>
+
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <h3 class="card-title">Retorno Acumulado (%)</h3>
+                      <span class="section-hint">Rentabilidade percentual e lucro/prejuízo em cada data</span>
+                    </div>
+                  </div>
+                  <div class="chart-legend">
+                    <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#2dd4a0"></i>Rentabilidade (%)</span>
+                    <span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:rgba(255,255,255,0.28)"></i>Zero (0%)</span>
+                  </div>
+                  <div class="chart-container chart-container-lg" id="rentabilidade-return-chart"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-ABA 3.5: ALOCACAO & METAS -->
+            <div id="port-pane-metas" class="port-subpane hidden">
+              <div class="port-two-col metas-grid">
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <h3 class="card-title">Editor de Metas por Classe</h3>
+                      <span class="section-hint">Defina o peso-alvo de cada classe (soma obrigatória de 100,00%)</span>
+                    </div>
+                    <div class="top-actions">
+                      <button type="button" id="btn-metas-normalize" class="ghost-btn">Normalizar 100%</button>
+                      <button type="button" id="btn-metas-save" class="primary-btn">Salvar Metas</button>
+                    </div>
+                  </div>
+
+                  <div id="metas-total-bar" class="metas-total-bar"></div>
+                  <div id="metas-feedback" class="auth-feedback hidden" style="margin-bottom: 12px;"></div>
+                  <div id="metas-editor-list" class="metas-editor-list"></div>
+                </div>
+
+                <div class="card">
+                  <div class="section-head">
+                    <div>
+                      <h3 class="card-title">Alocação Atual &amp; Rebalanceamento</h3>
+                      <span class="section-hint">Como o Simulador de Aporte usa suas metas</span>
+                    </div>
+                  </div>
+                  <div id="metas-donut-container"></div>
+
+                  <div class="metas-mode-box">
+                    <label class="field-group">
+                      <span>Modo de Alocação no Simulador de Aporte</span>
+                      <select id="metas-modo-alocacao" class="field-select">
+                        <option value="HIBRIDO">Híbrido (Metas do Usuário + Tese CandInvest)</option>
+                        <option value="METAS_USUARIO">Metas do Usuário (Prioridade absoluta às metas)</option>
+                        <option value="TESE_AUTO">Tese Automática (Score e margem de segurança)</option>
+                      </select>
+                    </label>
+                    <p class="section-hint" style="margin: 8px 0 12px;">
+                      Altere o modo acima e clique abaixo para simular o próximo aporte respeitando suas metas sem girar a carteira.
+                    </p>
+                    <button type="button" id="btn-metas-goto-sim" class="gold-btn" style="width: 100%;">
+                      Ir para Simulador de Aporte →
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-ABA 3.6: IMPOSTO DE RENDA -->
+            <div id="port-pane-ir" class="port-subpane hidden">
+              <div class="section-head">
+                <div>
+                  <h3 class="card-title">Imposto de Renda &amp; Apuração RFB</h3>
+                  <span class="section-hint">Posição para Bens e Direitos, monitoramento da isenção de R$ 20k/mês e DARF 6015</span>
+                </div>
+                <div class="top-actions">
+                  <label class="opp-inline-field">
+                    <span>Ano-Calendário</span>
+                    <select id="ir-year-select" class="field-select">
+                      <option value="2026" selected>2026</option>
+                      <option value="2025">2025</option>
+                      <option value="2024">2024</option>
+                    </select>
+                  </label>
+                  <button type="button" id="btn-refresh-ir" class="ghost-btn">↻ Atualizar IR</button>
+                </div>
+              </div>
+
+              <div id="ir-alert-banner" class="alert-banner hidden"></div>
+              <div class="kpis" id="ir-kpis"></div>
+
+              <div class="card" style="margin-top: 16px;">
+                <div class="section-head">
+                  <div>
+                    <h3 class="card-title">Apuração Mensal de Ganhos de Capital (DARF 6015)</h3>
+                    <span class="section-hint">Ações Swing Trade (isento até R$ 20.000/mês em vendas; 15% acima) · FIIs (20% sem isenção)</span>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Mês</th>
+                        <th>Modalidade</th>
+                        <th class="num">Total Vendas</th>
+                        <th class="num">Lucro / Prejuízo</th>
+                        <th class="num">Prejuízo Comp.</th>
+                        <th>Status Fiscal</th>
+                        <th class="num">IR / DARF</th>
+                      </tr>
+                    </thead>
+                    <tbody id="ir-monthly-body"></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="card" style="margin-top: 16px;">
+                <div class="section-head">
+                  <div>
+                    <h3 class="card-title">Bens e Direitos — Posição Consolidada (PM RFB)</h3>
+                    <span class="section-hint">Custo de aquisição oficial para declaração anual de Imposto de Renda</span>
+                  </div>
+                </div>
+                <div class="table-wrap">
+                  <table>
+                    <thead>
+                      <tr>
+                        <th>Ativo</th>
+                        <th>Classe</th>
+                        <th class="num">Qtd</th>
+                        <th class="num">PM (RFB)</th>
+                        <th class="num">Custo Total</th>
+                        <th>Discriminação Sugerida (RFB)</th>
+                      </tr>
+                    </thead>
+                    <tbody id="ir-bens-body"></tbody>
+                  </table>
+                </div>
+              </div>
+            </div>
+
+            <!-- SUB-ABA 3.7: ATIVIDADE -->
+            <div id="port-pane-atividade" class="port-subpane hidden">
+              <div class="filter-toolbar">
+                <div class="filter-pills" id="atividade-filters">
+                  <button type="button" class="chip-btn active" data-ativ-filter="ALL">Todas</button>
+                  <button type="button" class="chip-btn" data-ativ-filter="COMPRA">Compras</button>
+                  <button type="button" class="chip-btn" data-ativ-filter="VENDA">Vendas</button>
+                  <button type="button" class="chip-btn" data-ativ-filter="PROVENTO">Proventos</button>
+                </div>
+                <div class="top-actions">
+                  <div class="opp-search-wrap port-search-wrap">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7c8794" stroke-width="2">
+                      <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    <input id="atividade-search-input" type="text" placeholder="Buscar ticker na atividade..." autocomplete="off" />
+                  </div>
+                  <button type="button" class="primary-btn" data-open-add-modal="quick">+ Novo Lançamento</button>
+                </div>
+              </div>
+
+              <div class="table-wrap">
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Data</th>
+                      <th>Ativo</th>
+                      <th>Operação</th>
+                      <th class="num">Qtd</th>
+                      <th class="num">Preço Unit.</th>
+                      <th class="num">Taxas</th>
+                      <th class="num">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody id="atividade-body"></tbody>
+                </table>
+              </div>
             </div>
           </section>
 
-          <!-- ABA 4: AUDITORIA / DADOS SQLITE -->
+          <!-- =============================================================
+               ABA 4: AUDITORIA / DADOS SQLITE
+               ============================================================= -->
           <section id="tab-audit" class="tab-pane hidden">
             <div class="section-head">
               <div>
@@ -547,7 +943,7 @@
             <button id="btn-back-home" type="button" class="ghost-btn">← Voltar ao Painel</button>
             <div class="top-actions">
               <span id="asset-origin-pill" class="badge ISENTO"></span>
-              <button id="btn-add-current-asset" type="button" class="primary-btn">+ Adicionar a Carteira</button>
+              <button id="btn-add-current-asset" type="button" class="primary-btn">+ Adicionar à Carteira</button>
             </div>
           </div>
           <div id="asset-detail-content"></div>
@@ -557,127 +953,156 @@
           Estudo tecnico e disciplina quantitativa baseada na tese CandInvest. Os calculos financeiros sao 100% deterministicos em Java; o Ze IA atua apenas como camada explicativa e extratora de documentos. Nao constitui recomendacao individual de investimento.
         </div>
       </main>
-
-      <!-- PAINEL LATERAL ACOPLADO: ZE IA -->
-      <aside class="ai-sidebar" aria-label="Assistente Ze IA">
-        <div class="ai-header">
-          <div class="ai-identity">
-            <div class="ze-avatar" title="Ze IA — Copiloto Quantitativo">ZE</div>
-            <div>
-              <div class="ai-title">Ze IA</div>
-              <div class="ai-subtitle">Analista Quantitativo B3</div>
-            </div>
-          </div>
-          <div class="ai-header-badges">
-            <span class="ai-context-pill" id="ai-context-badge">Foco: Carteira</span>
-            <button type="button" class="ai-mode-btn" id="btn-toggle-ai-cfg" title="Configurar chave Gemini ou trocar modelo">
-              ⚙ Gemini
-            </button>
-          </div>
-        </div>
-
-        <div id="ai-config-drawer" class="ai-config-drawer hidden">
-          <div class="ai-config-help">
-            Conecte uma chave gratuita para ativar o <strong>gemini-helium</strong> no Ze IA (conversa aberta + leitura automatica de PDF):
-            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="ai-studio-link">Gerar chave gratis no AI Studio ↗</a>
-          </div>
-          <form id="ai-config-form" class="ai-config-form">
-            <input id="ai-key-input" type="password" placeholder="Cole aqui sua GEMINI_API_KEY..." autocomplete="off" />
-            <div class="ai-config-row">
-              <select id="ai-model-select">
-                <option value="gemini-helium">gemini-helium (1M · Padrao)</option>
-                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Rapido)</option>
-              </select>
-              <button type="submit" class="primary-btn">Salvar</button>
-              <button type="button" id="btn-clear-ai-key" class="ghost-btn">Local</button>
-            </div>
-          </form>
-        </div>
-
-        <div class="ai-messages" id="ai-messages"></div>
-
-        <div class="ai-prompts-bar">
-          <button type="button" class="chip-btn" data-ai-prompt="Quais opcoes boas para comprar hoje?">Opcoes hoje</button>
-          <button type="button" class="chip-btn" data-ai-prompt="E se a NTN-B cair para 6,5% e eu aportar R$ 1.500?">Simular NTN-B 6,5%</button>
-          <button type="button" class="chip-btn" data-ai-prompt="Como esta a diversificacao HHI da minha carteira?">Diversificacao</button>
-        </div>
-
-        <form class="ai-form" id="ai-form">
-          <input id="ai-input" type="text" placeholder="Pergunte ao Ze IA ou simule um cenario..." autocomplete="off" />
-          <button class="gold-btn" type="submit">Enviar</button>
-        </form>
-      </aside>
     </div>
+
+    <!-- =====================================================================
+         WIDGET FLUTUANTE RETRATIL: ZE IA (FAB + PAINEL DE CHAT)
+         ===================================================================== -->
+    <button
+      type="button"
+      id="ze-fab"
+      class="ze-fab"
+      aria-label="Abrir assistente Ze IA"
+      aria-expanded="false"
+      title="Abrir Ze IA — Analista Quantitativo"
+    >
+      <span class="ze-fab-badge">ZE</span>
+      <span class="ze-fab-status-dot" id="ze-fab-status-dot" title="Status do modelo"></span>
+      <span class="ze-fab-label" id="ze-fab-label">Zé IA · Carteira</span>
+    </button>
+
+    <aside
+      id="ze-floating-panel"
+      class="ze-floating-panel hidden"
+      aria-label="Assistente Ze IA"
+      role="dialog"
+      aria-modal="false"
+    >
+      <div class="ai-header">
+        <div class="ai-identity">
+          <div class="ze-avatar" title="Ze IA — Copiloto Quantitativo">ZE</div>
+          <div>
+            <div class="ai-title">Zé IA</div>
+            <div class="ai-subtitle">Analista Quantitativo B3</div>
+          </div>
+        </div>
+        <div class="ai-header-badges">
+          <span class="ai-context-pill" id="ai-context-badge">Foco: Carteira</span>
+          <button type="button" class="ai-mode-btn" id="btn-toggle-ai-cfg" title="Configurar chave Gemini ou trocar modelo">
+            ⚙ Gemini
+          </button>
+          <button type="button" class="ze-close-btn" id="btn-close-ze-panel" aria-label="Fechar Zé IA" title="Fechar (Esc)">×</button>
+        </div>
+      </div>
+
+      <div id="ai-config-drawer" class="ai-config-drawer hidden">
+        <div class="ai-config-help">
+          Conecte uma chave gratuita para ativar o <strong>gemini-helium</strong> no Zé IA (conversa aberta + leitura automática de PDF):
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="ai-studio-link">Gerar chave grátis no AI Studio ↗</a>
+        </div>
+        <form id="ai-config-form" class="ai-config-form">
+          <input id="ai-key-input" type="password" placeholder="Cole aqui sua GEMINI_API_KEY..." autocomplete="off" />
+          <div class="ai-config-row">
+            <select id="ai-model-select">
+              <option value="gemini-helium">gemini-helium (1M · Padrão)</option>
+              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Rápido)</option>
+            </select>
+            <button type="submit" class="primary-btn">Salvar</button>
+            <button type="button" id="btn-clear-ai-key" class="ghost-btn">Local</button>
+          </div>
+        </form>
+      </div>
+
+      <div class="ai-messages" id="ai-messages"></div>
+
+      <div class="ai-prompts-bar">
+        <button type="button" class="chip-btn" data-ai-prompt="Quais opcoes boas para comprar hoje?">Opções hoje</button>
+        <button type="button" class="chip-btn" data-ai-prompt="E se a NTN-B cair para 6,5% e eu aportar R$ 1.500?">Simular NTN-B 6,5%</button>
+        <button type="button" class="chip-btn" data-ai-prompt="Como esta a diversificacao HHI da minha carteira?">Diversificação</button>
+      </div>
+
+      <form class="ai-form" id="ai-form">
+        <input id="ai-input" type="text" placeholder="Pergunte ao Zé IA ou simule um cenário..." autocomplete="off" />
+        <button class="gold-btn" type="submit">Enviar</button>
+      </form>
+    </aside>
   </div>
 
   <!-- =====================================================================
-       MODAL: ADICIONAR / IMPORTAR ATIVOS (1 PASSO + DRAG & DROP CSV/EXCEL)
+       MODAL: ADICIONAR ATIVOS (EM LOTE + COTACAO RAPIDA + IMPORTAR PLANILHA)
        ===================================================================== -->
   <div id="assets-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-assets-title">
-    <div class="modal-card">
+    <div class="modal-card modal-card-batch">
       <div class="modal-header">
         <div>
-          <h2 id="modal-assets-title">Adicionar ou Importar Investimentos</h2>
-          <span class="section-hint">Atualize sua carteira em segundos com busca automatica de indicadores na B3</span>
+          <h2 id="modal-assets-title">Adicionar Ativos</h2>
+          <span class="section-hint">Lance um ou vários ativos B3 e Globais no mesmo envio ou importe sua planilha</span>
         </div>
-        <button type="button" id="btn-close-assets-modal" class="modal-close-btn" aria-label="Fechar">✕</button>
+        <button type="button" id="btn-close-assets-modal" class="modal-close-btn" aria-label="Fechar">×</button>
       </div>
 
       <div class="modal-tabs">
-        <button type="button" class="modal-tab-btn active" data-modal-tab="quick">1. Cadastro Rapido (1 Passo)</button>
+        <button type="button" class="modal-tab-btn active" data-modal-tab="quick">1. Adicionar Ativos (Em Lote)</button>
         <button type="button" class="modal-tab-btn" data-modal-tab="import">2. Importar Planilha (CSV / Excel)</button>
       </div>
 
       <div id="modal-feedback" class="auth-feedback hidden" style="margin-bottom: 14px;"></div>
 
-      <!-- MODO 1: CADASTRO RAPIDO EM 1 PASSO -->
+      <!-- MODO 1: CADASTRO EM LOTE COM AUTOCOMPLETE E COTACAO RAPIDA -->
       <div id="modal-pane-quick">
-        <div class="helper-banner">
-          Informe apenas o <strong>Ticker</strong>, a <strong>Quantidade</strong> e o seu <strong>Preco Medio</strong>. O CandInvest busca automaticamente cotacao atual, Dividend Yield, setor e regras da tese.
-        </div>
-
-        <form id="quick-add-form">
-          <div class="quick-add-grid">
-            <div class="field-group">
-              <label for="qa-ticker">Ticker B3</label>
-              <input id="qa-ticker" class="field-input" type="text" placeholder="Ex: PETR4, MXRF11" maxlength="8" autocomplete="off" required />
+        <form id="quick-add-form" novalidate>
+          <div class="batch-form-grid">
+            <div class="field-group autocomplete-field">
+              <label for="qa-ticker">Ativo (B3 ou Global)</label>
+              <input
+                id="qa-ticker"
+                class="field-input"
+                type="text"
+                placeholder="Digite ticker ou nome (ex: ITUB4, MXRF11, AAPL)..."
+                maxlength="24"
+                autocomplete="off"
+              />
+              <div id="qa-autocomplete-list" class="autocomplete-dropdown hidden" role="listbox"></div>
             </div>
+
             <div class="field-group">
               <label for="qa-quantity">Quantidade</label>
-              <input id="qa-quantity" class="field-input tabular" type="text" inputmode="decimal" placeholder="Ex: 100" autocomplete="off" required />
+              <input id="qa-quantity" class="field-input tabular" type="text" inputmode="decimal" placeholder="Ex: 100" autocomplete="off" />
             </div>
+
             <div class="field-group">
-              <label for="qa-avg-price">Preco Medio (R$)</label>
+              <label for="qa-avg-price">Preço Médio (<span id="qa-currency-label">R$</span>)</label>
               <div class="currency-field" style="padding: 3px 10px;">
-                <span class="currency-prefix" style="font-size: 0.82rem;">R$</span>
-                <input id="qa-avg-price" class="currency-input" style="font-size: 0.96rem;" type="text" inputmode="numeric" value="0,00" autocomplete="off" required />
+                <span class="currency-prefix" id="qa-currency-prefix" style="font-size: 0.82rem;">R$</span>
+                <input id="qa-avg-price" class="currency-input" style="font-size: 0.96rem;" type="text" inputmode="numeric" value="0,00" autocomplete="off" />
+              </div>
+              <div id="qa-quick-quote-wrap" class="quick-quote-hint hidden">
+                <button type="button" id="btn-use-last-quote" class="quick-quote-link"></button>
               </div>
             </div>
+
+            <div class="field-group">
+              <label for="qa-trade-date">Data da Operação <span class="optional-tag">(opcional)</span></label>
+              <input id="qa-trade-date" class="field-input tabular" type="date" />
+            </div>
           </div>
 
-          <div class="quick-tickers" style="margin-top: 10px;">
-            <span>Preencher exemplo:</span>
-            <button type="button" class="chip-btn" data-qa-fill="PETR4">PETR4</button>
-            <button type="button" class="chip-btn" data-qa-fill="MXRF11">MXRF11</button>
-            <button type="button" class="chip-btn" data-qa-fill="ITUB4">ITUB4</button>
-            <button type="button" class="chip-btn" data-qa-fill="HGLG11">HGLG11</button>
-            <button type="button" class="chip-btn" data-qa-fill="BBAS3">BBAS3</button>
+          <div class="batch-add-row">
+            <button type="button" id="btn-add-to-batch" class="ghost-btn">
+              + Adicionar outro ativo
+            </button>
+            <span class="batch-count-label tabular" id="qa-batch-count">0 ativos na lista</span>
           </div>
 
-          <div class="mode-radio-row">
-            <label>
-              <input type="radio" name="qaMode" value="add" checked />
-              Somar nova compra ao ativo (recalcula PM pela regra RFB)
-            </label>
-            <label>
-              <input type="radio" name="qaMode" value="replace" />
-              Definir/substituir posicao consolidada deste ativo
-            </label>
+          <div id="qa-batch-list" class="batch-list hidden"></div>
+
+          <div class="batch-foot-note">
+            O preço médio informado entra como compra inicial da posição. Datas exatas e novos lançamentos podem ser ajustados depois na sub-aba <strong>Atividade</strong>.
           </div>
 
           <div class="modal-footer-actions">
             <button type="button" class="ghost-btn" data-close-modal>Cancelar</button>
-            <button type="submit" id="btn-qa-submit" class="primary-btn">Salvar Ativo na Carteira</button>
+            <button type="submit" id="btn-qa-submit" class="primary-btn">Salvar e ver a carteira</button>
           </div>
         </form>
       </div>
@@ -693,7 +1118,7 @@
             </svg>
             <div class="dropzone-title">Arraste seu arquivo CSV ou Excel (.xlsx / .xls) aqui</div>
             <p class="dropzone-sub">
-              Compativel com Extrato da B3 (Area do Investidor — Negociacao ou Movimentacao), notas de corretora ou planilhas simples (Ativo, Quantidade e Preco).
+              Compatível com Extrato da B3 (Área do Investidor — Negociação ou Movimentação), notas de corretora ou planilhas simples (Ativo, Quantidade e Preço).
             </p>
             <div style="margin-top: 14px;">
               <span class="gold-btn">Selecionar Arquivo do Computador</span>
@@ -711,9 +1136,9 @@
                   <th>Data</th>
                   <th>Ativo</th>
                   <th>Classe</th>
-                  <th>Operacao</th>
+                  <th>Operação</th>
                   <th class="num">Qtd</th>
-                  <th class="num">Preco Unit.</th>
+                  <th class="num">Preço Unit.</th>
                   <th class="num">Taxas</th>
                 </tr>
               </thead>
@@ -726,6 +1151,52 @@
           </div>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL: REGISTRAR VENDA RAPIDA
+       ===================================================================== -->
+  <div id="sell-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sell-modal-title">
+    <div class="modal-card" style="max-width: 480px;">
+      <div class="modal-header">
+        <div>
+          <h2 id="sell-modal-title">Registrar Venda</h2>
+          <span class="section-hint" id="sell-modal-sub">Apuração de resultado mantendo o Preço Médio (RFB)</span>
+        </div>
+        <button type="button" id="btn-close-sell-modal" class="modal-close-btn" aria-label="Fechar">×</button>
+      </div>
+
+      <div id="sell-feedback" class="auth-feedback hidden" style="margin-bottom: 12px;"></div>
+
+      <form id="sell-form">
+        <div class="batch-form-grid" style="grid-template-columns: 1fr 1fr;">
+          <div class="field-group">
+            <label for="sell-ticker">Ativo</label>
+            <input id="sell-ticker" class="field-input" type="text" readonly />
+          </div>
+          <div class="field-group">
+            <label for="sell-quantity">Quantidade Vendida</label>
+            <input id="sell-quantity" class="field-input tabular" type="text" inputmode="decimal" required />
+          </div>
+          <div class="field-group">
+            <label for="sell-price">Preço de Venda (<span id="sell-currency-label">R$</span>)</label>
+            <div class="currency-field" style="padding: 3px 10px;">
+              <span class="currency-prefix" id="sell-currency-prefix" style="font-size: 0.82rem;">R$</span>
+              <input id="sell-price" class="currency-input" style="font-size: 0.96rem;" type="text" inputmode="numeric" value="0,00" required />
+            </div>
+          </div>
+          <div class="field-group">
+            <label for="sell-date">Data da Venda</label>
+            <input id="sell-date" class="field-input tabular" type="date" required />
+          </div>
+        </div>
+
+        <div class="modal-footer-actions" style="margin-top: 16px;">
+          <button type="button" class="ghost-btn" data-close-sell-modal>Cancelar</button>
+          <button type="submit" id="btn-sell-submit" class="gold-btn">Confirmar Venda</button>
+        </div>
+      </form>
     </div>
   </div>
 

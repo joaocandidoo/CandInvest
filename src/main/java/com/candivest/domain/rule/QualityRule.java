@@ -17,6 +17,19 @@ public class QualityRule implements ThesisRule {
 
     @Override
     public RuleResult evaluate(AssetFundamentals asset, BigDecimal currentPrice, ThesisConfig config) {
+        if (asset.assetType() == AssetType.ETF_US) {
+            return new RuleResult("Qualidade", "Qualidade Global (ETF USD)",
+                    String.format(PT_BR, "Liq. US$ %.0f mi/dia", asset.dailyLiquidity() / 1_000_000.0),
+                    RuleStatus.APROVADO, asset.dailyLiquidity() >= 50_000_000.0 ? 84 : 70,
+                    "ETF global com ampla diversificacao automatica em dolar.", "Tese Global USD");
+        }
+        if (asset.assetType() == AssetType.REIT_US) {
+            return new RuleResult("Qualidade", "Qualidade Operacional (REIT USD)",
+                    String.format(PT_BR, "Liq. US$ %.0f mi/dia", asset.dailyLiquidity() / 1_000_000.0),
+                    asset.dailyLiquidity() >= 20_000_000.0 ? RuleStatus.APROVADO : RuleStatus.ALERTA,
+                    asset.dailyLiquidity() >= 20_000_000.0 ? 80 : 62,
+                    "REIT americano com liquidez institucional em USD.", "Tese Global USD");
+        }
         if (asset.assetType().isFii()) {
             return evaluateFiiQuality(asset, config);
         }

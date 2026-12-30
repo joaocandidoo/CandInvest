@@ -35,11 +35,13 @@ public class DatabaseMigrationService {
         configureSqlitePragmas();
         ensureDefaultUser();
         migrateTradesTableIfLegacy();
+        ensureColumnExists("trades", "moeda", "TEXT NOT NULL DEFAULT 'BRL'");
+        ensureColumnExists("asset_fundamentals", "missing_fields", "TEXT NOT NULL DEFAULT ''");
+        ensureColumnExists("asset_fundamentals", "moeda", "TEXT NOT NULL DEFAULT 'BRL'");
+        ensureColumnExists("market_catalog", "moeda", "TEXT NOT NULL DEFAULT 'BRL'");
+
         List<String> fundCols = jdbc.query("PRAGMA table_info(asset_fundamentals)",
                 (rs, i) -> rs.getString("name").toLowerCase(Locale.ROOT));
-        if (!fundCols.isEmpty() && !fundCols.contains("missing_fields")) {
-            jdbc.execute("ALTER TABLE asset_fundamentals ADD COLUMN missing_fields TEXT NOT NULL DEFAULT ''");
-        }
         // Invalida registros antigos em cache ao vivo que ficaram sem DIV_LIQ_EBITDA para recalculo com o novo parser.
         if (!fundCols.isEmpty()) {
             jdbc.update("""
@@ -49,7 +51,71 @@ public class DatabaseMigrationService {
                     """);
         }
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_trades_user_ticker_date ON trades (user_id, ticker, trade_date)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_price_history_ticker_date ON price_history (ticker, trade_date)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_dividend_history_ticker_date ON dividend_history (ticker, pay_date)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_portfolio_tx_user_date ON portfolio_transactions (user_id, data_operacao DESC, id DESC)");
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_portfolio_tx_user_ticker ON portfolio_transactions (user_id, ticker, data_operacao ASC)");
+        backfillPortfolioTransactionsIfEmpty();
         initialized = true;
+    }
+
+    private void ensureColumnExists(String table, String column, String definition) {
+        List<String> cols = jdbc.query("PRAGMA table_info(" + table + ")",
+                (rs, i) -> rs.getString("name").toLowerCase(Locale.ROOT));
+        if (!cols.isEmpty() && !cols.contains(column.toLowerCase(Locale.ROOT))) {
+            jdbc.execute("ALTER TABLE " + table + " ADD COLUMN " + column + " " + definition);
+        }
+    }
+
+    public void backfillPortfolioTransactionsIfEmpty() {
+        Integer txCount = jdbc.queryForObject("SELECT COUNT(*) FROM portfolio_transactions", Integer.class);
+        if (txCount != null && txCount > 0) {
+            return;
+        }
+        Integer tradesCount = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM trades WHERE operation_type IN ('COMPRA','VENDA')",
+                Integer.class
+        );
+        if (tradesCount == null || tradesCount == 0) {
+            return;
+        }
+        List<Object[]> rows = jdbc.query(
+                """
+                SELECT user_id, ticker, operation_type, asset_type, COALESCE(moeda, 'BRL') AS moeda,
+                       quantity, unit_price, fees, trade_date, COALESCE(source, 'MIGRACAO') AS source
+                FROM trades
+                WHERE operation_type IN ('COMPRA','VENDA')
+                ORDER BY trade_date ASC, id ASC
+                """,
+                (rs, i) -> {
+                    String ticker = rs.getString("ticker");
+                    com.candivest.domain.model.AssetType at = com.candivest.domain.model.AssetType.valueOf(rs.getString("asset_type"));
+                    String tipoAtivo = com.candivest.domain.model.TipoAtivo.classify(ticker, at).name();
+                    String moeda = rs.getString("moeda");
+                    if (moeda == null || moeda.isBlank()) {
+                        moeda = at.isGlobal() ? "USD" : "BRL";
+                    }
+                    return new Object[]{
+                            rs.getLong("user_id"),
+                            ticker,
+                            rs.getString("operation_type"),
+                            tipoAtivo,
+                            moeda,
+                            rs.getDouble("quantity"),
+                            rs.getDouble("unit_price"),
+                            rs.getDouble("fees"),
+                            rs.getString("trade_date"),
+                            rs.getString("source")
+                    };
+                }
+        );
+        if (!rows.isEmpty()) {
+            jdbc.batchUpdate("""
+                    INSERT INTO portfolio_transactions
+                    (user_id, ticker, tipo_operacao, tipo_ativo, moeda, quantidade, preco_unitario, taxas, data_operacao, observacao)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """, rows);
+        }
     }
 
     private void configureSqlitePragmas() {
@@ -118,6 +184,7 @@ public class DatabaseMigrationService {
                     unit_price REAL NOT NULL CHECK (unit_price >= 0),
                     fees REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
                     source TEXT NOT NULL DEFAULT 'CSV_B3',
+                    moeda TEXT NOT NULL DEFAULT 'BRL',
                     UNIQUE(user_id, trade_date, ticker, operation_type, quantity, unit_price, fees)
                 )
                 """);

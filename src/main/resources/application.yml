@@ -23,6 +23,10 @@ candivest:
     brapi-base-url: https://brapi.dev/api/quote
     brapi-token: ${BRAPI_TOKEN:}
     yahoo-chart-url: https://query1.finance.yahoo.com/v8/finance/chart
+    global-api-url: ${GLOBAL_MARKET_API_URL:}
+    global-api-key: ${GLOBAL_MARKET_API_KEY:}
+    default-usd-brl: ${DEFAULT_USD_BRL:5.50}
+    treasury-10y-pct: ${TREASURY_10Y_PCT:4.20}
     cache-minutes: 15
     enabled: true
     radar-universe:

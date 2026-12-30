@@ -11,6 +11,7 @@ import com.candivest.domain.model.Verdict;
 import com.candivest.domain.service.PositionCalculator;
 import com.candivest.domain.service.ThesisEngine;
 import com.candivest.infrastructure.market.B3MarketDataClient;
+import com.candivest.infrastructure.market.GlobalAssetUniverse;
 import com.candivest.infrastructure.market.MarketDataProvider;
 import com.candivest.infrastructure.persistence.FundamentalRepository;
 import com.candivest.infrastructure.persistence.MarketCatalogRepository;
@@ -75,6 +76,15 @@ public class MarketCatalogService {
     private record EtfReference(String ticker, String name, String sector, double fallbackPrice, double estDyPct) {}
 
     public record MacroRatesDto(double selicPct, double cdiPct, double ipcaPct, double ntnbRealPct) {}
+
+    public record QuickQuoteResponse(
+            String ticker,
+            String name,
+            TipoAtivo tipoAtivo,
+            String moeda,
+            BigDecimal price,
+            String updatedAt
+    ) {}
 
     public record SyncResult(
             String status,
@@ -150,18 +160,23 @@ public class MarketCatalogService {
     }
 
     public void ensureSeedCatalogPopulated() {
-        if (catalogRepository.count() > 0) {
+        int total = catalogRepository.count();
+        long globalCount = catalogRepository.countByTipoAtivo().getOrDefault(TipoAtivo.GLOBAL.name(), 0L);
+        if (total > 0 && globalCount >= GlobalAssetUniverse.all().size() && !catalogRepository.hasStaleGlobalValuation()) {
             return;
         }
         MacroRatesDto macro = resolveMacroRates(false);
         String nowIso = Instant.now().toString();
         Map<String, MarketCatalogItem> items = new LinkedHashMap<>();
 
-        for (AssetFundamentals f : fundamentalRepository.findAllAsMap().values()) {
-            items.put(f.ticker(), evaluateFundamentalsToCatalog(f, f.referencePrice(), null, nowIso));
+        if (total == 0) {
+            for (AssetFundamentals f : fundamentalRepository.findAllAsMap().values()) {
+                items.put(f.ticker(), evaluateFundamentalsToCatalog(f, f.referencePrice(), null, nowIso));
+            }
+            addFixedIncomeAndFunds(items, macro, nowIso);
+            addFallbackEtfsIfMissing(items, macro, nowIso);
         }
-        addFixedIncomeAndFunds(items, macro, nowIso);
-        addFallbackEtfsIfMissing(items, macro, nowIso);
+        addGlobalAssets(items, false, nowIso);
         catalogRepository.upsertBatch(items.values());
     }
 
@@ -312,6 +327,9 @@ public class MarketCatalogService {
             // 6. Tesouro Direto, Renda Fixa Bancaria e Fundos (com taxas oficiais BCB)
             addFixedIncomeAndFunds(catalog, macro, nowIso);
 
+            // 7. Universo Global em USD (STOCK_US, ETF_US, REIT_US agrupados em TipoAtivo.GLOBAL)
+            addGlobalAssets(catalog, marketDataProvider.isMarketEnabled(), nowIso);
+
             catalogRepository.upsertBatch(catalog.values());
 
             long durationMs = System.currentTimeMillis() - start;
@@ -404,6 +422,84 @@ public class MarketCatalogService {
     public Optional<MarketCatalogItem> findByTicker(String ticker) {
         ensureSeedCatalogPopulated();
         return catalogRepository.findByTicker(ticker);
+    }
+
+    public Optional<QuickQuoteResponse> getQuickQuote(String rawTicker) {
+        String ticker = B3MarketDataClient.normalizeTicker(rawTicker);
+        if (ticker.isBlank()) {
+            return Optional.empty();
+        }
+        ensureSeedCatalogPopulated();
+        Optional<MarketCatalogItem> catOpt = catalogRepository.findByTicker(ticker);
+        if (catOpt.isPresent() && catOpt.get().price() != null && catOpt.get().price().signum() > 0) {
+            MarketCatalogItem item = catOpt.get();
+            return Optional.of(new QuickQuoteResponse(
+                    item.ticker(), item.name(), item.tipoAtivo(), item.moeda(), item.price(), item.updatedAt()
+            ));
+        }
+
+        AssetFundamentals fund = fundamentalRepository.findAllAsMap().get(ticker);
+        if (fund != null && fund.referencePrice() > 0) {
+            MarketDataProvider.Quote q = marketDataProvider.getQuote(ticker, fund.referencePrice());
+            BigDecimal price = q.price().signum() > 0 ? q.price() : scale2(fund.referencePrice());
+            return Optional.of(new QuickQuoteResponse(
+                    ticker, fund.name(), TipoAtivo.classify(ticker, fund.assetType()),
+                    fund.moeda(), price, q.fetchedAtIso()
+            ));
+        }
+
+        Optional<AssetFundamentals> live = marketDataProvider.fetchLiveFundamentals(ticker);
+        if (live.isPresent() && live.get().referencePrice() > 0) {
+            AssetFundamentals f = live.get();
+            return Optional.of(new QuickQuoteResponse(
+                    f.ticker(), f.name(), TipoAtivo.classify(f.ticker(), f.assetType()),
+                    f.moeda(), scale2(f.referencePrice()), Instant.now().toString()
+            ));
+        }
+
+        MarketDataProvider.Quote q = marketDataProvider.getQuote(ticker, 0.0);
+        if (q.price().signum() > 0) {
+            boolean isGlobal = B3MarketDataClient.isGlobalTicker(ticker);
+            AssetType at = B3MarketDataClient.classifyAssetType(ticker, ticker);
+            return Optional.of(new QuickQuoteResponse(
+                    ticker, ticker, TipoAtivo.classify(ticker, at),
+                    isGlobal ? "USD" : "BRL", q.price(), q.fetchedAtIso()
+            ));
+        }
+        return Optional.empty();
+    }
+
+    private void addGlobalAssets(Map<String, MarketCatalogItem> catalog, boolean fetchLive, String nowIso) {
+        List<GlobalAssetUniverse.GlobalSeed> seeds = GlobalAssetUniverse.all();
+        if (!fetchLive) {
+            for (GlobalAssetUniverse.GlobalSeed s : seeds) {
+                AssetFundamentals f = s.toFundamentals("Global Universe (snapshot)");
+                catalog.put(s.ticker(), evaluateFundamentalsToCatalog(f, s.refPriceUsd(), null, nowIso));
+            }
+            return;
+        }
+        ExecutorService pool = Executors.newFixedThreadPool(8);
+        try {
+            List<CompletableFuture<MarketCatalogItem>> futures = seeds.stream()
+                    .map(s -> CompletableFuture.supplyAsync(() -> {
+                        AssetFundamentals f = marketDataProvider.fetchGlobalSnapshot(s.ticker())
+                                .orElseGet(() -> s.toFundamentals("Global Universe (snapshot)"));
+                        return evaluateFundamentalsToCatalog(f, f.referencePrice(), null, nowIso);
+                    }, pool))
+                    .toList();
+            for (int i = 0; i < futures.size(); i++) {
+                try {
+                    MarketCatalogItem item = futures.get(i).get(8, TimeUnit.SECONDS);
+                    catalog.put(item.ticker(), item);
+                } catch (Exception e) {
+                    GlobalAssetUniverse.GlobalSeed s = seeds.get(i);
+                    AssetFundamentals f = s.toFundamentals("Global Universe (snapshot)");
+                    catalog.put(s.ticker(), evaluateFundamentalsToCatalog(f, s.refPriceUsd(), null, nowIso));
+                }
+            }
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     public MacroRatesDto resolveMacroRates(boolean allowNetwork) {
@@ -578,7 +674,8 @@ public class MarketCatalogService {
                 eval.motivoIndisponibilidade(),
                 eval.camposFaltantes(),
                 fund.dataSource(),
-                nowIso
+                nowIso,
+                fund.moeda()
         );
     }
 
@@ -784,7 +881,7 @@ public class MarketCatalogService {
                         tipos.add(TipoAtivo.valueOf(t));
                     } catch (IllegalArgumentException e) {
                         throw new IllegalArgumentException(
-                                "tiposAtivo invalido: " + t + " (use TODOS, ACAO, FII, ETF, BDR, TESOURO_SELIC, RENDA_FIXA ou FUNDO).");
+                                "tiposAtivo invalido: " + t + " (use TODOS, ACAO, FII, ETF, BDR, TESOURO_SELIC, RENDA_FIXA, FUNDO ou GLOBAL).");
                     }
                 }
             }

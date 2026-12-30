@@ -2,6 +2,7 @@ package com.candivest.domain.model;
 
 import java.math.BigDecimal;
 import java.util.List;
+import java.util.Locale;
 
 public record MarketCatalogItem(
         String ticker,
@@ -30,10 +31,30 @@ public record MarketCatalogItem(
         String motivoIndisponibilidade,
         List<String> camposFaltantes,
         String fonteDados,
-        String updatedAt
+        String updatedAt,
+        String moeda
 ) {
     public MarketCatalogItem {
         camposFaltantes = camposFaltantes == null ? List.of() : List.copyOf(camposFaltantes);
+        moeda = (moeda == null || moeda.isBlank())
+                ? ((assetType != null && assetType.isGlobal()) || tipoAtivo == TipoAtivo.GLOBAL ? "USD" : "BRL")
+                : moeda.trim().toUpperCase(Locale.ROOT);
+    }
+
+    public MarketCatalogItem(
+            String ticker, String name, TipoAtivo tipoAtivo, AssetType assetType, String sector,
+            boolean inPortfolio, BigDecimal price, BigDecimal pl, BigDecimal pvp, BigDecimal dyPct,
+            BigDecimal roePct, BigDecimal divLiqEbitda, BigDecimal liquidezDiaria,
+            BigDecimal rentabilidadeAnualPct, BigDecimal tetoAplicavel, BigDecimal tetoBarsi6,
+            BigDecimal tetoAjustadoCdi, BigDecimal cdiPct, BigDecimal margemSegurancaPct,
+            BigDecimal spreadNtnbPp, Verdict verdict, int score, String shortSummary,
+            String motivoIndisponibilidade, List<String> camposFaltantes, String fonteDados, String updatedAt
+    ) {
+        this(ticker, name, tipoAtivo, assetType, sector, inPortfolio, price, pl, pvp, dyPct, roePct,
+                divLiqEbitda, liquidezDiaria, rentabilidadeAnualPct, tetoAplicavel, tetoBarsi6,
+                tetoAjustadoCdi, cdiPct, margemSegurancaPct, spreadNtnbPp, verdict, score, shortSummary,
+                motivoIndisponibilidade, camposFaltantes, fonteDados, updatedAt,
+                (assetType != null && assetType.isGlobal()) || tipoAtivo == TipoAtivo.GLOBAL ? "USD" : "BRL");
     }
 
     public MarketCatalogItem withInPortfolio(boolean owned) {
@@ -45,7 +66,7 @@ public record MarketCatalogItem(
                 price, pl, pvp, dyPct, roePct, divLiqEbitda, liquidezDiaria,
                 rentabilidadeAnualPct, tetoAplicavel, tetoBarsi6, tetoAjustadoCdi, cdiPct,
                 margemSegurancaPct, spreadNtnbPp, verdict, score, shortSummary,
-                motivoIndisponibilidade, camposFaltantes, fonteDados, updatedAt
+                motivoIndisponibilidade, camposFaltantes, fonteDados, updatedAt, moeda
         );
     }
 }

@@ -28,6 +28,7 @@ CREATE TABLE IF NOT EXISTS trades (
     unit_price REAL NOT NULL CHECK (unit_price >= 0),
     fees REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
     source TEXT NOT NULL DEFAULT 'CSV_B3',
+    moeda TEXT NOT NULL DEFAULT 'BRL',
     UNIQUE(user_id, trade_date, ticker, operation_type, quantity, unit_price, fees)
 );
 
@@ -63,7 +64,8 @@ CREATE TABLE IF NOT EXISTS asset_fundamentals (
     risks TEXT,
     data_source TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    missing_fields TEXT NOT NULL DEFAULT ''
+    missing_fields TEXT NOT NULL DEFAULT '',
+    moeda TEXT NOT NULL DEFAULT 'BRL'
 );
 
 CREATE TABLE IF NOT EXISTS quote_cache (
@@ -123,8 +125,68 @@ CREATE TABLE IF NOT EXISTS market_catalog (
     motivo_indisponibilidade TEXT,
     campos_faltantes TEXT NOT NULL DEFAULT '',
     fonte_dados TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    moeda TEXT NOT NULL DEFAULT 'BRL'
 );
 
 CREATE INDEX IF NOT EXISTS idx_market_catalog_tipo_verdict ON market_catalog (tipo_ativo, verdict, score DESC);
 CREATE INDEX IF NOT EXISTS idx_market_catalog_verdict_score ON market_catalog (verdict, score DESC);
+
+CREATE TABLE IF NOT EXISTS fx_rates (
+    pair TEXT NOT NULL,
+    rate_date TEXT NOT NULL,
+    rate REAL NOT NULL CHECK (rate > 0),
+    provider TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (pair, rate_date)
+);
+
+CREATE TABLE IF NOT EXISTS price_history (
+    ticker TEXT NOT NULL,
+    trade_date TEXT NOT NULL,
+    close_price REAL NOT NULL CHECK (close_price > 0),
+    moeda TEXT NOT NULL DEFAULT 'BRL',
+    provider TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (ticker, trade_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_price_history_ticker_date ON price_history (ticker, trade_date);
+
+CREATE TABLE IF NOT EXISTS dividend_history (
+    ticker TEXT NOT NULL,
+    pay_date TEXT NOT NULL,
+    amount REAL NOT NULL CHECK (amount > 0),
+    moeda TEXT NOT NULL DEFAULT 'BRL',
+    event_type TEXT NOT NULL DEFAULT 'DIVIDENDO',
+    provider TEXT NOT NULL,
+    fetched_at TEXT NOT NULL,
+    PRIMARY KEY (ticker, pay_date, event_type)
+);
+
+CREATE INDEX IF NOT EXISTS idx_dividend_history_ticker_date ON dividend_history (ticker, pay_date);
+
+CREATE TABLE IF NOT EXISTS portfolio_transactions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 1,
+    ticker TEXT NOT NULL,
+    tipo_operacao TEXT NOT NULL CHECK (tipo_operacao IN ('COMPRA','VENDA')),
+    tipo_ativo TEXT NOT NULL,
+    moeda TEXT NOT NULL DEFAULT 'BRL',
+    quantidade REAL NOT NULL CHECK (quantidade > 0),
+    preco_unitario REAL NOT NULL CHECK (preco_unitario >= 0),
+    taxas REAL NOT NULL DEFAULT 0 CHECK (taxas >= 0),
+    data_operacao TEXT NOT NULL,
+    observacao TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_portfolio_tx_user_date ON portfolio_transactions (user_id, data_operacao DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_portfolio_tx_user_ticker ON portfolio_transactions (user_id, ticker, data_operacao ASC);
+
+CREATE TABLE IF NOT EXISTS allocation_targets (
+    user_id INTEGER NOT NULL DEFAULT 1,
+    classe TEXT NOT NULL,
+    percentual_alvo REAL NOT NULL CHECK (percentual_alvo >= 0 AND percentual_alvo <= 100),
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, classe)
+);

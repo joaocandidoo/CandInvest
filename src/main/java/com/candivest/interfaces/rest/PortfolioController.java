@@ -48,8 +48,15 @@ public class PortfolioController {
     public record AiConfigUpdateRequest(String apiKey, String model, boolean clearKey) {}
 
     @GetMapping("/portfolio")
-    public PortfolioSummary getPortfolio(@RequestParam(required = false) BigDecimal aporte) {
-        return portfolioService.getConsolidatedPortfolio(aporte);
+    public ResponseEntity<?> getPortfolio(
+            @RequestParam(required = false) BigDecimal aporte,
+            @RequestParam(required = false, defaultValue = "BRL") String moeda
+    ) {
+        try {
+            return ResponseEntity.ok(portfolioService.getConsolidatedPortfolio(aporte, moeda));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
+        }
     }
 
     @GetMapping("/aporte/sugestao")
@@ -59,11 +66,13 @@ public class PortfolioController {
             @RequestParam(required = false) Integer qtdOpcoes,
             @RequestParam(required = false) String ordenarPor,
             @RequestParam(required = false, defaultValue = "true") boolean apenasComprar,
-            @RequestParam(required = false, defaultValue = "true") boolean incluirForaDaCarteira
+            @RequestParam(required = false, defaultValue = "true") boolean incluirForaDaCarteira,
+            @RequestParam(required = false, defaultValue = "TESE_AUTO") String modoAlocacao,
+            @RequestParam(required = false, defaultValue = "BRL") String moeda
     ) {
         try {
             return ResponseEntity.ok(opportunityScannerService.sugerirAporte(
-                    valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira));
+                    valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira, modoAlocacao, moeda));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
         }
@@ -93,19 +102,36 @@ public class PortfolioController {
         }
     }
 
+    @GetMapping("/mercado/cotacao-rapida")
+    public ResponseEntity<?> cotacaoRapida(@RequestParam String ticker) {
+        return marketCatalogService.getQuickQuote(ticker)
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(404).body(Map.of(
+                        "status", "NAO_ENCONTRADO",
+                        "message", "Cotacao rapida nao localizada para '" + ticker + "'."
+                )));
+    }
+
     @PostMapping("/mercado/sincronizar")
     public ResponseEntity<MarketCatalogService.SyncResult> sincronizarMercado() {
         return ResponseEntity.ok(marketCatalogService.syncFullCatalog());
     }
 
-    @GetMapping("/assets/{ticker}")
-    public ResponseEntity<?> getAssetDetail(@PathVariable String ticker) {
-        return portfolioService.getAssetDetail(ticker)
-                .<ResponseEntity<?>>map(ResponseEntity::ok)
-                .orElseGet(() -> ResponseEntity.status(404).body(Map.of(
-                        "status", "NAO_ENCONTRADO",
-                        "message", "Ticker '" + ticker.toUpperCase() + "' nao foi localizado na B3. Confira o codigo (ex: PETR4, ITUB4, XPML11)."
-                )));
+    @GetMapping({"/assets/{ticker}", "/ativos/{ticker}"})
+    public ResponseEntity<?> getAssetDetail(
+            @PathVariable String ticker,
+            @RequestParam(required = false, defaultValue = "1A") String periodo
+    ) {
+        try {
+            return portfolioService.getAssetDetail(ticker, periodo)
+                    .<ResponseEntity<?>>map(ResponseEntity::ok)
+                    .orElseGet(() -> ResponseEntity.status(404).body(Map.of(
+                            "status", "NAO_ENCONTRADO",
+                            "message", "Ticker '" + ticker.toUpperCase() + "' nao foi localizado. Confira o codigo (ex: PETR4, ITUB4, XPML11, AAPL)."
+                    )));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
+        }
     }
 
     @PostMapping("/portfolio/quick-add")

@@ -18,6 +18,7 @@ import java.util.Optional;
 public class ValuationRule implements ThesisRule {
 
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
+    public static final double DEFAULT_TREASURY_10Y = 0.042;
 
     private final MarketDataProvider marketDataProvider;
 
@@ -86,6 +87,9 @@ public class ValuationRule implements ThesisRule {
     // Unica fonte de verdade para tetos e margem de seguranca (sem duplicar formula no engine).
     public ValuationMetrics calculateMetrics(AssetFundamentals asset, BigDecimal currentPrice, ThesisConfig config) {
         double price = currentPrice.doubleValue();
+        if (asset.assetType().isGlobal()) {
+            return calculateGlobalMetrics(asset, price);
+        }
         double ntnb = config.macro().ntnbReal();
         double pvp = asset.bookValuePerShare() > 0 ? price / asset.bookValuePerShare() : 0.0;
         double effectiveDpa = asset.avgDividendPerShare() > 0
@@ -142,8 +146,46 @@ public class ValuationRule implements ThesisRule {
         );
     }
 
+    private ValuationMetrics calculateGlobalMetrics(AssetFundamentals asset, double price) {
+        double effectiveDpa = asset.avgDividendPerShare() > 0
+                ? asset.avgDividendPerShare()
+                : (asset.dividendYield12m() > 0 && price > 0 ? asset.dividendYield12m() * price : 0.0);
+        double dyUsd = price > 0 && effectiveDpa > 0 ? effectiveDpa / price : asset.dividendYield12m();
+        double spreadTreasuryPp = (dyUsd - DEFAULT_TREASURY_10Y) * 100.0;
+        double pvp = asset.bookValuePerShare() > 0 ? price / asset.bookValuePerShare() : 0.0;
+
+        if (asset.assetType() == AssetType.ETF_US) {
+            return new ValuationMetrics(
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, scale2(pvp), scale2(spreadTreasuryPp),
+                    null, null,
+                    "ETF Global em USD: Teto Barsi 6% nao aplicado (preco-teto N/A; avaliado por liquidez e yield em USD vs Treasury 10Y 4,20%)"
+            );
+        }
+
+        if (asset.assetType() == AssetType.REIT_US) {
+            return new ValuationMetrics(
+                    BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                    BigDecimal.ZERO, BigDecimal.ZERO, scale2(pvp), scale2(spreadTreasuryPp),
+                    null, null,
+                    "REIT Global em USD: Teto Barsi 6% nao aplicado (preco-teto N/A; avaliado por P/VP e Yield USD vs Treasury 10Y 4,20%)"
+            );
+        }
+
+        // STOCK_US: NAO aplica Teto Barsi 6% nem Graham distorcido por VPA baixo; preco-teto = N/A (0).
+        return new ValuationMetrics(
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, scale2(pvp), scale2(spreadTreasuryPp),
+                null, null,
+                "Ativo Global em USD: Teto Barsi 6% nao aplicado (preco-teto N/A; avaliado por P/L, ROE e qualidade/crescimento em dolar)"
+        );
+    }
+
     @Override
     public RuleResult evaluate(AssetFundamentals asset, BigDecimal currentPrice, ThesisConfig config) {
+        if (asset.assetType().isGlobal()) {
+            return evaluateGlobal(asset, currentPrice);
+        }
         if (asset.isMissing(AssetFundamentals.DIVIDENDOS)
                 || (asset.assetType().isFii() && asset.isMissing(AssetFundamentals.VPA))) {
             return Inconclusive.of("Valuation", "Valuation (Teto Barsi / NTN-B)",
@@ -153,6 +195,70 @@ public class ValuationRule implements ThesisRule {
         return asset.assetType().isFii()
                 ? evaluateFii(asset, m, config)
                 : evaluateStock(m, config);
+    }
+
+    private RuleResult evaluateGlobal(AssetFundamentals asset, BigDecimal currentPrice) {
+        double price = currentPrice.doubleValue();
+        ValuationMetrics m = calculateGlobalMetrics(asset, price);
+        if (asset.assetType() == AssetType.ETF_US) {
+            return new RuleResult(
+                    "Valuation", "Valuation Global (ETF USD)",
+                    String.format(PT_BR, "Yield USD vs T10Y %+.2f p.p.", m.spreadOverNtnbPp().doubleValue()),
+                    RuleStatus.APROVADO, 76,
+                    "ETF global diversificado em dolar; Teto Barsi 6% nao se aplica.",
+                    "Tese Global USD (Treasury 10Y 4,20%)"
+            );
+        }
+        if (asset.assetType() == AssetType.REIT_US) {
+            if (asset.isMissing(AssetFundamentals.VPA) || asset.isMissing(AssetFundamentals.DIVIDENDOS)) {
+                return Inconclusive.of("Valuation", "Valuation REIT Global (USD)",
+                        asset.isMissing(AssetFundamentals.VPA) ? "VPA" : "dividendos USD 12m", "Tese Global USD");
+            }
+            double pvp = m.pvpRatio().doubleValue();
+            double spread = m.spreadOverNtnbPp().doubleValue();
+            String metric = String.format(PT_BR, "P/VP %.2fx | Spread T10Y %+.2f p.p.", pvp, spread);
+            if (pvp > 1.35) {
+                return new RuleResult("Valuation", "Valuation REIT Global (USD)", metric,
+                        RuleStatus.ALERTA, 35,
+                        String.format(PT_BR, "REIT com agio relevante em USD (P/VP %.2fx > 1,35x).", pvp),
+                        "Tese Global USD (Treasury 10Y 4,20%)");
+            }
+            int score = (pvp <= 1.15 && spread >= 1.0) ? 85 : (spread >= 0.0 ? 70 : 52);
+            return new RuleResult("Valuation", "Valuation REIT Global (USD)", metric,
+                    score >= 70 ? RuleStatus.APROVADO : RuleStatus.ALERTA, score,
+                    String.format(PT_BR, "REIT em USD avaliado sem Barsi 6%%: P/VP %.2fx e spread %+.2f p.p. vs Treasury 10Y (4,20%%).", pvp, spread),
+                    "Tese Global USD (Treasury 10Y 4,20%)");
+        }
+        if (asset.isMissing(AssetFundamentals.LPA)) {
+            return Inconclusive.of("Valuation", "Valuation Global (P/L & Qualidade USD)", "LPA em USD", "Tese Global USD");
+        }
+        double pe = asset.eps() > 0 ? price / asset.eps() : -1.0;
+        double roePct = asset.roe() * 100.0;
+        String metric = pe > 0
+                ? String.format(PT_BR, "P/L %.1fx | ROE %.1f%% | Preco-teto N/A", pe, roePct)
+                : String.format(PT_BR, "LPA US$ %.2f (negativo) | Preco-teto N/A", asset.eps());
+        if (pe <= 0) {
+            return new RuleResult("Valuation", "Valuation Global (P/L & Qualidade USD)", metric,
+                    RuleStatus.ALERTA, 25,
+                    "LPA negativo em USD; aguardar retorno a lucratividade consistente.",
+                    "Tese Global USD (P/L, ROE e Qualidade)");
+        }
+        if (pe > 42.0 || (pe > 35.0 && asset.roe() < 0.30)) {
+            return new RuleResult("Valuation", "Valuation Global (P/L & Qualidade USD)", metric,
+                    RuleStatus.ALERTA, 42,
+                    String.format(PT_BR, "Multiplo esticado em USD (P/L %.1fx, ROE %.1f%%). Teto Barsi 6%% nao aplicado.", pe, roePct),
+                    "Tese Global USD (P/L, ROE e Qualidade)");
+        }
+        if (pe <= 24.0 || (pe <= 30.0 && asset.roe() >= 0.25)) {
+            return new RuleResult("Valuation", "Valuation Global (P/L & Qualidade USD)", metric,
+                    RuleStatus.APROVADO, 85,
+                    String.format(PT_BR, "Valuation global saudavel em USD (P/L %.1fx, ROE %.1f%%). Teto Barsi 6%% nao aplicado.", pe, roePct),
+                    "Tese Global USD (P/L, ROE e Qualidade)");
+        }
+        return new RuleResult("Valuation", "Valuation Global (P/L & Qualidade USD)", metric,
+                RuleStatus.ALERTA, 68,
+                String.format(PT_BR, "Empresa global de qualidade com multiplo justo/exigente em USD (P/L %.1fx, ROE %.1f%%).", pe, roePct),
+                "Tese Global USD (P/L, ROE e Qualidade)");
     }
 
     private RuleResult evaluateFii(AssetFundamentals asset, ValuationMetrics m, ThesisConfig config) {

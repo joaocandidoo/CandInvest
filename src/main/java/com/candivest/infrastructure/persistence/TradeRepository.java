@@ -35,8 +35,8 @@ public class TradeRepository {
         int inserted = 0;
         String sql = """
                 INSERT OR IGNORE INTO trades
-                (user_id, trade_date, ticker, asset_type, operation_type, quantity, unit_price, fees, source)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                (user_id, trade_date, ticker, asset_type, operation_type, quantity, unit_price, fees, source, moeda)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """;
         for (TradeRecord t : trades) {
             inserted += jdbc.update(
@@ -49,7 +49,8 @@ public class TradeRepository {
                     t.quantity().doubleValue(),
                     t.unitPrice().doubleValue(),
                     t.fees().doubleValue(),
-                    t.source()
+                    t.source(),
+                    t.moeda()
             );
         }
         return inserted;
@@ -64,7 +65,7 @@ public class TradeRepository {
     public List<TradeRecord> findAllOrderedByUser(long userId) {
         return jdbc.query(
                 """
-                SELECT trade_date, ticker, asset_type, operation_type, quantity, unit_price, fees, source
+                SELECT trade_date, ticker, asset_type, operation_type, quantity, unit_price, fees, source, COALESCE(moeda, 'BRL') AS moeda
                 FROM trades
                 WHERE user_id = ?
                 ORDER BY trade_date ASC, id ASC
@@ -77,7 +78,8 @@ public class TradeRepository {
                         BigDecimal.valueOf(rs.getDouble("quantity")),
                         BigDecimal.valueOf(rs.getDouble("unit_price")),
                         BigDecimal.valueOf(rs.getDouble("fees")),
-                        rs.getString("source")
+                        rs.getString("source"),
+                        rs.getString("moeda")
                 ),
                 userId
         );

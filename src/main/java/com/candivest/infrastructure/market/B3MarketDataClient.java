@@ -3,9 +3,12 @@ package com.candivest.infrastructure.market;
 import com.candivest.domain.model.AssetFundamentals;
 import com.candivest.domain.model.AssetType;
 import com.candivest.domain.model.DividendPoint;
+import com.candivest.domain.model.HistoryPeriod;
 import com.candivest.domain.model.PricePoint;
+import com.candivest.infrastructure.persistence.MarketHistoryRepository;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
@@ -13,6 +16,7 @@ import org.springframework.stereotype.Component;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.math.RoundingMode;
 import java.net.URI;
@@ -28,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -48,13 +53,17 @@ public class B3MarketDataClient implements MarketDataProvider {
     private final HttpClient httpClient;
     private final ObjectMapper objectMapper;
     private final JdbcTemplate jdbc;
+    private final MarketHistoryRepository historyRepository;
     private final String brapiBaseUrl;
     private final String brapiToken;
     private final String yahooChartUrl;
+    private final String globalApiUrl;
+    private final String globalApiKey;
     private final long cacheMinutes;
     private final boolean enabled;
 
     private static final long FUND_CACHE_MINUTES = 30;
+    private static final long HISTORY_CACHE_HOURS = 12;
     private static final String BCB_CDI_SGS_URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.4389/dados/ultimos/1?formato=json";
     private static final String BCB_SELIC_SGS_URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.432/dados/ultimos/1?formato=json";
     private static final String BCB_IPCA_12M_SGS_URL = "https://api.bcb.gov.br/dados/serie/bcdata.sgs.13522/dados/ultimos/1?formato=json";
@@ -68,23 +77,30 @@ public class B3MarketDataClient implements MarketDataProvider {
     private volatile CachedMacroRates macroRatesCache;
     private volatile Instant macroFailureUntil;
 
+    @Autowired
     public B3MarketDataClient(
             ObjectMapper objectMapper,
             JdbcTemplate jdbc,
+            MarketHistoryRepository historyRepository,
             @Value("${candivest.market.brapi-base-url:https://brapi.dev/api/quote}") String brapiBaseUrl,
             @Value("${candivest.market.brapi-token:}") String brapiToken,
             @Value("${candivest.market.yahoo-chart-url:https://query1.finance.yahoo.com/v8/finance/chart}") String yahooChartUrl,
             @Value("${candivest.market.fundamentus-url:https://www.fundamentus.com.br/detalhes.php}") String fundamentusUrl,
+            @Value("${candivest.market.global-api-url:}") String globalApiUrl,
+            @Value("${candivest.market.global-api-key:}") String globalApiKey,
             @Value("${candivest.market.cache-minutes:15}") long cacheMinutes,
             @Value("${candivest.market.enabled:true}") boolean enabled
     ) {
         this.httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(4)).build();
         this.objectMapper = objectMapper;
         this.jdbc = jdbc;
+        this.historyRepository = historyRepository;
         this.brapiBaseUrl = brapiBaseUrl;
         this.brapiToken = brapiToken;
         this.yahooChartUrl = yahooChartUrl;
         this.fundamentusUrl = fundamentusUrl;
+        this.globalApiUrl = globalApiUrl == null ? "" : globalApiUrl.trim();
+        this.globalApiKey = globalApiKey == null ? "" : globalApiKey.trim();
         this.cacheMinutes = cacheMinutes;
         this.enabled = enabled;
     }
@@ -107,50 +123,139 @@ public class B3MarketDataClient implements MarketDataProvider {
 
     private Quote fetchAndCacheQuote(String cleanTicker, double fallbackReferencePrice) {
         String nowIso = Instant.now().toString();
+        boolean isGlobal = isGlobalTicker(cleanTicker);
         if (enabled) {
-            Optional<BrapiSnapshot> brapi = fetchBrapi(cleanTicker);
-            if (brapi.isPresent() && brapi.get().price() > 0) {
-                BigDecimal price = scale2(brapi.get().price());
-                saveCache(cleanTicker, price, "brapi.dev");
-                return new Quote(price, "brapi.dev", nowIso);
+            if (!isGlobal) {
+                Optional<BrapiSnapshot> brapi = fetchBrapi(cleanTicker);
+                if (brapi.isPresent() && brapi.get().price() > 0) {
+                    BigDecimal price = scale2(brapi.get().price());
+                    saveCache(cleanTicker, price, "brapi.dev");
+                    return new Quote(price, "brapi.dev", nowIso);
+                }
+            } else {
+                Optional<Double> globalApiPrice = fetchGlobalApiPrice(cleanTicker);
+                if (globalApiPrice.isPresent() && globalApiPrice.get() > 0) {
+                    BigDecimal price = scale2(globalApiPrice.get());
+                    saveCache(cleanTicker, price, "Global API");
+                    return new Quote(price, "Global API", nowIso);
+                }
             }
 
-            Optional<AssetHistory> yahoo = fetchYahooHistory(cleanTicker);
+            Optional<AssetHistory> yahoo = fetchYahooHistory(cleanTicker, "1mo", "1d");
             if (yahoo.isPresent() && yahoo.get().latestPrice().compareTo(BigDecimal.ZERO) > 0) {
                 BigDecimal price = yahoo.get().latestPrice();
-                saveCache(cleanTicker, price, "Yahoo B3");
-                return new Quote(price, "Yahoo B3", nowIso);
+                String provider = isGlobal ? "Yahoo Global" : "Yahoo B3";
+                saveCache(cleanTicker, price, provider);
+                return new Quote(price, provider, nowIso);
             }
         }
 
         BigDecimal fallback = scale2(fallbackReferencePrice);
         if (fallback.compareTo(BigDecimal.ZERO) > 0) {
-            saveCache(cleanTicker, fallback, "Bigdata.com (snapshot)");
+            String provider = isGlobal ? "Global Universe (snapshot)" : "Bigdata.com (snapshot)";
+            saveCache(cleanTicker, fallback, provider);
         }
-        return new Quote(fallback, "Bigdata.com (snapshot)", nowIso);
+        return new Quote(fallback, isGlobal ? "Global Universe (snapshot)" : "Bigdata.com (snapshot)", nowIso);
     }
 
     @Override
     public AssetHistory getHistory(String ticker, double fallbackPrice, double fallbackAnnualDividend) {
+        return getHistory(ticker, "1A", fallbackPrice, fallbackAnnualDividend);
+    }
+
+    @Override
+    public AssetHistory getHistory(String ticker, String periodo, double fallbackPrice, double fallbackAnnualDividend) {
         String cleanTicker = normalizeTicker(ticker);
-        CachedHistory cached = historyCache.get(cleanTicker);
-        if (cached != null && Duration.between(cached.fetchedAt(), Instant.now()).toMinutes() < 30) {
-            return cached.history();
+        HistoryPeriod hp = HistoryPeriod.parse(periodo);
+        LocalDate fromDate = hp.startDate(LocalDate.now());
+
+        // 1. Garante cache de 5 anos no SQLite (sem refazer download se estiver fresco).
+        ensureExtendedHistoryCached(cleanTicker, fallbackPrice, fallbackAnnualDividend);
+
+        List<PricePoint> prices = historyRepository.findPrices(cleanTicker, fromDate);
+        List<DividendPoint> divs = historyRepository.findDividends(cleanTicker, fromDate);
+
+        if (prices.isEmpty() && hp != HistoryPeriod.MAX) {
+            prices = historyRepository.findPrices(cleanTicker, LocalDate.of(1990, 1, 1));
         }
+
+        BigDecimal latestPrice = prices.isEmpty()
+                ? scale2(fallbackPrice)
+                : prices.get(prices.size() - 1).price();
+        CachedHistory cached = historyCache.get(cleanTicker);
+        BigDecimal liq = cached != null ? cached.history().dailyLiquidity() : BigDecimal.ZERO;
+        String displayName = cached != null ? cached.history().displayName() : cleanTicker;
+        return new AssetHistory(prices, divs, latestPrice, liq, displayName);
+    }
+
+    private void ensureExtendedHistoryCached(String cleanTicker, double fallbackPrice, double fallbackAnnualDividend) {
+        Optional<Instant> lastFetched = historyRepository.findLastFetchedAt(cleanTicker);
+        int existingCount = historyRepository.countPrices(cleanTicker);
+        if (lastFetched.isPresent()
+                && existingCount >= 20
+                && Duration.between(lastFetched.get(), Instant.now()).toHours() < HISTORY_CACHE_HOURS) {
+            return;
+        }
+
+        boolean isGlobal = isGlobalTicker(cleanTicker);
+        String moeda = isGlobal ? "USD" : "BRL";
 
         if (enabled) {
-            // Brapi (B3) primeiro; Yahoo apenas como fallback secundario da serie de 12 meses.
-            Optional<AssetHistory> live = fetchBrapiHistory(cleanTicker);
-            if (live.isEmpty() || live.get().prices().isEmpty()) {
-                live = fetchYahooHistory(cleanTicker);
+            Optional<AssetHistory> weekly5y = fetchYahooHistory(cleanTicker, "5y", "1wk");
+            Optional<AssetHistory> daily1m = fetchYahooHistory(cleanTicker, "1mo", "1d");
+            List<PricePoint> mergedPrices = new ArrayList<>();
+            List<DividendPoint> mergedDivs = new ArrayList<>();
+            BigDecimal latest = scale2(fallbackPrice);
+            BigDecimal liq = BigDecimal.ZERO;
+            String displayName = cleanTicker;
+            String provider = isGlobal ? "Yahoo Global 5y" : "Yahoo B3 5y";
+
+            if (weekly5y.isPresent() && !weekly5y.get().prices().isEmpty()) {
+                mergedPrices.addAll(weekly5y.get().prices());
+                mergedDivs.addAll(weekly5y.get().dividends());
+                latest = weekly5y.get().latestPrice();
+                liq = weekly5y.get().dailyLiquidity();
+                displayName = weekly5y.get().displayName();
             }
-            if (live.isPresent() && !live.get().prices().isEmpty()) {
-                historyCache.put(cleanTicker, new CachedHistory(live.get(), Instant.now()));
-                return live.get();
+            if (daily1m.isPresent() && !daily1m.get().prices().isEmpty()) {
+                mergedPrices.addAll(daily1m.get().prices());
+                mergedDivs.addAll(daily1m.get().dividends());
+                if (daily1m.get().latestPrice().signum() > 0) latest = daily1m.get().latestPrice();
+                if (daily1m.get().dailyLiquidity().signum() > 0) liq = daily1m.get().dailyLiquidity();
+            }
+
+            if (mergedPrices.size() < 20 && !isGlobal) {
+                Optional<AssetHistory> brapi5y = fetchBrapiHistory5y(cleanTicker);
+                if (brapi5y.isPresent() && brapi5y.get().prices().size() > mergedPrices.size()) {
+                    mergedPrices = brapi5y.get().prices();
+                    mergedDivs = brapi5y.get().dividends();
+                    latest = brapi5y.get().latestPrice();
+                    liq = brapi5y.get().dailyLiquidity();
+                    displayName = brapi5y.get().displayName();
+                    provider = "Brapi B3 5y";
+                }
+            }
+
+            if (!mergedPrices.isEmpty()) {
+                historyRepository.upsertPrices(cleanTicker, moeda, provider, mergedPrices);
+                if (!mergedDivs.isEmpty()) {
+                    historyRepository.upsertDividends(cleanTicker, moeda, provider, mergedDivs);
+                }
+                AssetHistory h = new AssetHistory(mergedPrices, mergedDivs, latest, liq, displayName);
+                historyCache.put(cleanTicker, new CachedHistory(h, Instant.now()));
+                return;
             }
         }
 
-        return buildOfflineFallbackHistory(cleanTicker, fallbackPrice, fallbackAnnualDividend);
+        // Fallback deterministico de 5 anos salvo no SQLite (sem refazer download).
+        AssetHistory fallback = buildOfflineFallbackHistory5y(cleanTicker, fallbackPrice, fallbackAnnualDividend);
+        if (!fallback.prices().isEmpty()) {
+            historyRepository.upsertPrices(cleanTicker, moeda, "Snapshot Offline 5y", fallback.prices());
+        }
+        if (!fallback.dividends().isEmpty()) {
+            historyRepository.upsertDividends(cleanTicker, moeda, "Snapshot Offline 5y", fallback.dividends());
+        }
+        historyCache.put(cleanTicker, new CachedHistory(fallback, Instant.now()));
     }
 
     // Fundamentos ao vivo: Brapi (cotacao/LPA/ROE/dividendos) + Fundamentus (LPA, VPA, ROE, DY, Div.Liq/EBITDA).
@@ -158,7 +263,13 @@ public class B3MarketDataClient implements MarketDataProvider {
     @Override
     public Optional<AssetFundamentals> fetchLiveFundamentals(String ticker) {
         String clean = normalizeTicker(ticker);
-        if (!enabled || clean.isBlank()) {
+        if (clean.isBlank()) {
+            return Optional.empty();
+        }
+        if (isGlobalTicker(clean)) {
+            return fetchGlobalSnapshot(clean);
+        }
+        if (!enabled) {
             return Optional.empty();
         }
         CachedFund cf = fundCache.get(clean);
@@ -388,20 +499,124 @@ public class B3MarketDataClient implements MarketDataProvider {
         }
     }
 
-    private Optional<AssetHistory> fetchYahooHistory(String ticker) {
-        Optional<AssetHistory> r = fetchYahooFrom(yahooChartUrl, ticker);
-        return r.isPresent() ? r : fetchYahooFrom(yahooChartUrl.replace("query1", "query2"), ticker);
+    @Override
+    public Optional<AssetFundamentals> fetchGlobalSnapshot(String ticker) {
+        String clean = normalizeTicker(ticker);
+        if (clean.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<GlobalAssetUniverse.GlobalSeed> seedOpt = GlobalAssetUniverse.find(clean);
+        if (!enabled) {
+            return seedOpt.map(s -> s.toFundamentals("Global Universe (snapshot)"));
+        }
+
+        Double livePrice = fetchGlobalApiPrice(clean).orElse(null);
+        Optional<AssetHistory> yahoo = fetchYahooHistory(clean, "1y", "1mo");
+        if (livePrice == null && yahoo.isPresent() && yahoo.get().latestPrice().signum() > 0) {
+            livePrice = yahoo.get().latestPrice().doubleValue();
+        }
+        Double liveDpa = null;
+        if (yahoo.isPresent() && !yahoo.get().dividends().isEmpty()) {
+            LocalDate cutoff = LocalDate.now().minusMonths(12);
+            liveDpa = yahoo.get().dividends().stream()
+                    .filter(d -> {
+                        try {
+                            return !LocalDate.parse(d.date()).isBefore(cutoff);
+                        } catch (Exception e) {
+                            return false;
+                        }
+                    })
+                    .mapToDouble(d -> d.amount().doubleValue())
+                    .sum();
+        }
+
+        if (seedOpt.isPresent()) {
+            GlobalAssetUniverse.GlobalSeed s = seedOpt.get();
+            double price = (livePrice != null && livePrice > 0) ? livePrice : s.refPriceUsd();
+            double dpa = (liveDpa != null && liveDpa > 0) ? liveDpa : s.dpaUsd();
+            double dy = price > 0 ? dpa / price : (s.dyPct() / 100.0);
+            double payout = s.epsUsd() > 0 ? dpa / s.epsUsd() : 0.0;
+            double liq = yahoo.isPresent() && yahoo.get().dailyLiquidity().doubleValue() > 0
+                    ? yahoo.get().dailyLiquidity().doubleValue() : s.dailyLiquidityUsd();
+            String source = (livePrice != null && livePrice > 0) ? "Yahoo Global + Curadoria" : "Global Universe (snapshot)";
+            return Optional.of(new AssetFundamentals(
+                    s.ticker(), s.name(), s.assetType(), s.sector(), s.financialSector(), false, true,
+                    price, s.vpaUsd(), s.epsUsd(), dpa, dy, s.roe(), s.roe(),
+                    s.divLiqEbitda(), s.assetType() == AssetType.STOCK_US ? 1.5 : 0.0, payout,
+                    false, false, false, false, 0, 0.0, liq, 0.0, 0.0, 0.05,
+                    s.catalysts(), s.risks(), source, LocalDate.now().toString(), Set.of(), "USD"
+            ));
+        }
+
+        // Ativo global desconhecido fora da lista curada: sem fundamentos => INCONCLUSIVO.
+        if (livePrice == null || livePrice <= 0) {
+            return Optional.empty();
+        }
+        String name = yahoo.map(AssetHistory::displayName).orElse(clean);
+        double dpa = liveDpa != null ? liveDpa : 0.0;
+        double liq = yahoo.map(h -> h.dailyLiquidity().doubleValue()).orElse(0.0);
+        return Optional.of(new AssetFundamentals(
+                clean, name, AssetType.STOCK_US, "US Equity", false, false, true,
+                livePrice, 0.0, 0.0, dpa, dpa / livePrice, 0.0, 0.0,
+                0.0, 0.0, 0.0, false, false, false, false, 0, 0.0, liq, 0.0, 0.0, 0.05,
+                "Ativo global consultado via Yahoo Finance.",
+                "Fundamentos completos indisponiveis na fonte gratuita (avaliacao INCONCLUSIVA).",
+                "Yahoo Global", LocalDate.now().toString(),
+                Set.of(AssetFundamentals.LPA, AssetFundamentals.ROE, AssetFundamentals.DIV_LIQ_EBITDA, AssetFundamentals.VPA),
+                "USD"
+        ));
     }
 
-    private Optional<AssetHistory> fetchYahooFrom(String baseUrl, String ticker) {
+    private Optional<Double> fetchGlobalApiPrice(String ticker) {
+        if (globalApiUrl.isBlank() || globalApiKey.isBlank()) {
+            return Optional.empty();
+        }
         try {
-            String symbol = ticker.endsWith(".SA") ? ticker : ticker + ".SA";
-            String url = baseUrl + "/" + symbol + "?range=1y&interval=1mo&events=div";
+            String sep = globalApiUrl.contains("?") ? "&" : "?";
+            String url = globalApiUrl + sep + "symbol=" + ticker + "&apikey=" + globalApiKey;
+            HttpRequest req = HttpRequest.newBuilder()
+                    .uri(URI.create(url))
+                    .header("User-Agent", USER_AGENT)
+                    .timeout(Duration.ofSeconds(4))
+                    .GET()
+                    .build();
+            HttpResponse<String> res = httpClient.send(req, HttpResponse.BodyHandlers.ofString());
+            if (res.statusCode() != 200) {
+                return Optional.empty();
+            }
+            JsonNode root = objectMapper.readTree(res.body());
+            if (root.isArray() && !root.isEmpty()) root = root.get(0);
+            for (String field : List.of("price", "c", "regularMarketPrice", "close")) {
+                JsonNode n = root.get(field);
+                if (n != null && n.isNumber() && n.asDouble() > 0) {
+                    return Optional.of(n.asDouble());
+                }
+            }
+            return Optional.empty();
+        } catch (Exception ignored) {
+            return Optional.empty();
+        }
+    }
+
+    private Optional<AssetHistory> fetchYahooHistory(String ticker) {
+        return fetchYahooHistory(ticker, "1y", "1mo");
+    }
+
+    private Optional<AssetHistory> fetchYahooHistory(String ticker, String range, String interval) {
+        Optional<AssetHistory> r = fetchYahooFrom(yahooChartUrl, ticker, range, interval);
+        return r.isPresent() ? r : fetchYahooFrom(yahooChartUrl.replace("query1", "query2"), ticker, range, interval);
+    }
+
+    private Optional<AssetHistory> fetchYahooFrom(String baseUrl, String ticker, String range, String interval) {
+        try {
+            boolean isGlobal = isGlobalTicker(ticker);
+            String symbol = (isGlobal || ticker.endsWith(".SA")) ? ticker : ticker + ".SA";
+            String url = baseUrl + "/" + symbol + "?range=" + range + "&interval=" + interval + "&events=div";
 
             HttpRequest req = HttpRequest.newBuilder()
                     .uri(URI.create(url))
                     .header("User-Agent", USER_AGENT)
-                    .timeout(Duration.ofSeconds(5))
+                    .timeout(Duration.ofSeconds(6))
                     .GET()
                     .build();
 
@@ -421,7 +636,7 @@ public class B3MarketDataClient implements MarketDataProvider {
             double regularVol = meta.path("regularMarketVolume").asDouble(0.0);
             String name = meta.path("longName").asText(meta.path("shortName").asText(ticker)).trim();
 
-            List<PricePoint> prices = new ArrayList<>();
+            Map<String, PricePoint> priceByDate = new LinkedHashMap<>();
             JsonNode timestamps = node.path("timestamp");
             JsonNode closes = node.path("indicators").path("quote").path(0).path("close");
 
@@ -434,11 +649,12 @@ public class B3MarketDataClient implements MarketDataProvider {
                             LocalDate d = Instant.ofEpochSecond(timestamps.get(i).asLong())
                                     .atZone(ZoneOffset.UTC)
                                     .toLocalDate();
-                            prices.add(new PricePoint(d.format(MONTH_FMT), scale2(closeVal)));
+                            priceByDate.put(d.toString(), new PricePoint(d.toString(), scale2(closeVal)));
                         }
                     }
                 }
             }
+            List<PricePoint> prices = new ArrayList<>(priceByDate.values());
 
             List<DividendPoint> dividends = new ArrayList<>();
             JsonNode divNode = node.path("events").path("dividends");
@@ -456,7 +672,7 @@ public class B3MarketDataClient implements MarketDataProvider {
                 rawDivs.sort(Comparator.comparingLong(RawDiv::ts));
                 for (RawDiv rd : rawDivs) {
                     LocalDate d = Instant.ofEpochSecond(rd.ts()).atZone(ZoneOffset.UTC).toLocalDate();
-                    dividends.add(new DividendPoint(d.format(DAY_FMT),
+                    dividends.add(new DividendPoint(d.toString(),
                             BigDecimal.valueOf(rd.amount()).setScale(4, RoundingMode.HALF_UP)));
                 }
             }
@@ -467,7 +683,6 @@ public class B3MarketDataClient implements MarketDataProvider {
             BigDecimal dailyLiquidity = scale2(regularPrice * regularVol);
 
             AssetHistory history = new AssetHistory(prices, dividends, latestPrice, dailyLiquidity, cleanName(name, ticker));
-            historyCache.put(ticker, new CachedHistory(history, Instant.now()));
             return Optional.of(history);
         } catch (Exception ignored) {
             return Optional.empty();
@@ -556,55 +771,94 @@ public class B3MarketDataClient implements MarketDataProvider {
         return out;
     }
 
-    // Serie de 12 meses via Brapi (fonte principal B3).
-    private Optional<AssetHistory> fetchBrapiHistory(String ticker) {
-        Optional<JsonNode> opt = brapiItem(ticker, "range=1y&interval=1mo&dividends=true");
+    // Serie de 5 anos via Brapi (fonte principal B3 fallback).
+    private Optional<AssetHistory> fetchBrapiHistory5y(String ticker) {
+        Optional<JsonNode> opt = brapiItem(ticker, "range=5y&interval=1wk&dividends=true");
         if (opt.isEmpty()) return Optional.empty();
         JsonNode item = opt.get();
-        List<PricePoint> prices = new ArrayList<>();
+        Map<String, PricePoint> priceMap = new LinkedHashMap<>();
         for (JsonNode p : item.path("historicalDataPrice")) {
             double close = p.path("close").asDouble(0.0);
             long ts = p.path("date").asLong(0);
             if (close > 0 && ts > 0) {
-                prices.add(new PricePoint(Instant.ofEpochSecond(ts).atZone(ZoneOffset.UTC).toLocalDate().format(MONTH_FMT),
-                        scale2(close)));
+                LocalDate ld = Instant.ofEpochSecond(ts).atZone(ZoneOffset.UTC).toLocalDate();
+                priceMap.put(ld.toString(), new PricePoint(ld.toString(), scale2(close)));
             }
         }
+        List<PricePoint> prices = new ArrayList<>(priceMap.values());
         if (prices.size() < 6) return Optional.empty();
         double reg = item.path("regularMarketPrice").asDouble(0.0);
         BigDecimal latest = reg > 0 ? scale2(reg) : prices.get(prices.size() - 1).price();
         BigDecimal liq = scale2(reg * item.path("regularMarketVolume").asDouble(0.0));
         String name = cleanName(item.path("longName").asText(item.path("shortName").asText(ticker)), ticker);
-        return Optional.of(new AssetHistory(prices, parseBrapiDividends(item), latest, liq, name));
+        List<DividendPoint> divs = parseBrapiDividendsIso(item, LocalDate.now().minusYears(5));
+        return Optional.of(new AssetHistory(prices, divs, latest, liq, name));
     }
 
-    private AssetHistory buildOfflineFallbackHistory(String ticker, double basePrice, double annualDiv) {
-        // Ultimo recurso (todas as fontes fora do ar): serie plana na ultima cotacao conhecida, sem oscilacao inventada.
+    private List<DividendPoint> parseBrapiDividendsIso(JsonNode item, LocalDate limit) {
+        List<DividendPoint> out = new ArrayList<>();
+        JsonNode arr = item.path("dividendsData").path("cashDividends");
+        if (!arr.isArray()) return out;
+        List<RawDiv> raw = new ArrayList<>();
+        for (JsonNode d : arr) {
+            String date = d.path("paymentDate").asText(d.path("lastDatePrior").asText(""));
+            double rate = d.path("rate").asDouble(0.0);
+            if (date.length() < 10 || rate <= 0) continue;
+            try {
+                LocalDate ld = LocalDate.parse(date.substring(0, 10));
+                if (ld.isBefore(limit) || ld.isAfter(LocalDate.now().plusYears(1))) continue;
+                raw.add(new RawDiv(ld.atStartOfDay().toEpochSecond(ZoneOffset.UTC), rate));
+            } catch (Exception ignored) {
+            }
+        }
+        raw.sort(Comparator.comparingLong(RawDiv::ts));
+        for (RawDiv r : raw) {
+            LocalDate d = Instant.ofEpochSecond(r.ts()).atZone(ZoneOffset.UTC).toLocalDate();
+            out.add(new DividendPoint(d.toString(), BigDecimal.valueOf(r.amount()).setScale(4, RoundingMode.HALF_UP)));
+        }
+        return out;
+    }
+
+    private AssetHistory buildOfflineFallbackHistory5y(String ticker, double basePrice, double annualDiv) {
+        // Ultimo recurso offline: serie plana de 5 anos (semanal + ultimos 30 dias diarios) sem oscilacao inventada.
         double p = basePrice > 0 ? basePrice : 0.0;
-        LocalDate now = LocalDate.now().withDayOfMonth(1);
-        List<PricePoint> prices = new ArrayList<>();
+        LocalDate today = LocalDate.now();
+        Map<String, PricePoint> priceMap = new LinkedHashMap<>();
         if (p > 0) {
-            for (int i = 0; i < 12; i++) {
-                LocalDate m = now.minusMonths(11 - i);
-                prices.add(new PricePoint(m.format(MONTH_FMT), scale2(p)));
+            LocalDate start = today.minusYears(5);
+            for (LocalDate d = start; d.isBefore(today.minusDays(30)); d = d.plusWeeks(1)) {
+                priceMap.put(d.toString(), new PricePoint(d.toString(), scale2(p)));
+            }
+            for (LocalDate d = today.minusDays(30); !d.isAfter(today); d = d.plusDays(1)) {
+                priceMap.put(d.toString(), new PricePoint(d.toString(), scale2(p)));
             }
         }
 
         List<DividendPoint> divs = new ArrayList<>();
         if (annualDiv > 0) {
-            int payouts = ticker.endsWith("11") && !KNOWN_STOCK_UNITS.contains(ticker) ? 12 : 4;
-            BigDecimal each = BigDecimal.valueOf(annualDiv / payouts).setScale(4, RoundingMode.HALF_UP);
-            int step = 12 / payouts;
-            for (int i = 0; i < payouts; i++) {
-                LocalDate d = now.minusMonths(11 - (i * step)).withDayOfMonth(15);
-                divs.add(new DividendPoint(d.format(DAY_FMT), each));
+            boolean monthlyPayer = (ticker.endsWith("11") && !KNOWN_STOCK_UNITS.contains(ticker))
+                    || Set.of("O", "STAG", "MAIN", "JEPI", "SGOV", "BND").contains(ticker);
+            int payoutsPerYear = monthlyPayer ? 12 : 4;
+            BigDecimal each = BigDecimal.valueOf(annualDiv / payoutsPerYear).setScale(4, RoundingMode.HALF_UP);
+            int stepMonths = 12 / payoutsPerYear;
+            LocalDate cursor = today.minusYears(5).withDayOfMonth(15);
+            while (!cursor.isAfter(today)) {
+                divs.add(new DividendPoint(cursor.toString(), each));
+                cursor = cursor.plusMonths(stepMonths);
             }
         }
-        return new AssetHistory(prices, divs, scale2(p), BigDecimal.ZERO, ticker);
+        return new AssetHistory(new ArrayList<>(priceMap.values()), divs, scale2(p), BigDecimal.ZERO, ticker);
     }
 
 
     public static AssetType classifyAssetType(String ticker, String name) {
+        Optional<GlobalAssetUniverse.GlobalSeed> global = GlobalAssetUniverse.find(ticker);
+        if (global.isPresent()) {
+            return global.get().assetType();
+        }
+        if (isGlobalTicker(ticker)) {
+            return AssetType.STOCK_US;
+        }
         String upper = (name == null ? "" : name).toUpperCase();
         boolean looksLikeFii = upper.contains("FII") || upper.contains("IMOB") || upper.contains("FUNDO")
                 || (ticker.endsWith("11") && !KNOWN_STOCK_UNITS.contains(ticker));
@@ -616,6 +870,23 @@ public class B3MarketDataClient implements MarketDataProvider {
             return AssetType.FII_PAPEL;
         }
         return AssetType.FII_TIJOLO;
+    }
+
+    public static boolean isB3Ticker(String ticker) {
+        if (ticker == null || ticker.isBlank()) return false;
+        return ticker.trim().toUpperCase(Locale.ROOT).matches("^[A-Z]{4}\\d{1,2}B?$");
+    }
+
+    public static boolean isGlobalTicker(String ticker) {
+        if (ticker == null || ticker.isBlank()) return false;
+        String t = ticker.trim().toUpperCase(Locale.ROOT);
+        if (GlobalAssetUniverse.contains(t)) return true;
+        if (t.startsWith("TESOURO-") || t.startsWith("CDB-") || t.startsWith("LCI-")
+                || t.startsWith("LCA-") || t.startsWith("CRI-") || t.startsWith("FUNDO-")) {
+            return false;
+        }
+        if (isB3Ticker(t)) return false;
+        return t.matches("^[A-Z]{1,5}(-[A-Z]{1,2})?$");
     }
 
     public static boolean detectFinancialSector(String ticker, String name) {
@@ -651,11 +922,19 @@ public class B3MarketDataClient implements MarketDataProvider {
 
     public static String normalizeTicker(String raw) {
         if (raw == null) return "";
-        String t = raw.trim().toUpperCase();
+        String t = raw.trim().toUpperCase(Locale.ROOT);
         if (t.endsWith(".SA")) {
             t = t.substring(0, t.length() - 3);
         }
-        t = t.replaceAll("[^A-Z0-9]", "");
+        // Converte BRK.B -> BRK-B antes de sanitizar
+        if (t.matches("^[A-Z]{1,5}\\.[A-Z]{1,2}$")) {
+            t = t.replace('.', '-');
+        }
+        if (t.startsWith("TESOURO-") || t.startsWith("CDB-") || t.startsWith("LCI-")
+                || t.startsWith("LCA-") || t.startsWith("CRI-") || t.startsWith("FUNDO-")) {
+            return t.replaceAll("[^A-Z0-9-]", "");
+        }
+        t = t.replaceAll("[^A-Z0-9-]", "");
         if (t.matches("^[A-Z]{4}[3456]F$")) {
             t = t.substring(0, t.length() - 1);
         }

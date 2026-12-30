@@ -64,7 +64,15 @@ public interface MarketDataProvider {
 
     AssetHistory getHistory(String ticker, double fallbackPrice, double fallbackAnnualDividend);
 
+    default AssetHistory getHistory(String ticker, String periodo, double fallbackPrice, double fallbackAnnualDividend) {
+        return getHistory(ticker, fallbackPrice, fallbackAnnualDividend);
+    }
+
     Optional<AssetFundamentals> fetchLiveFundamentals(String ticker);
+
+    default Optional<AssetFundamentals> fetchGlobalSnapshot(String ticker) {
+        return Optional.empty();
+    }
 
     default Optional<Double> getOfficialCdiPct() {
         return Optional.empty();

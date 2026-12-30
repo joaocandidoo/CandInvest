@@ -31,6 +31,14 @@ public record AssetDetailResponse(
         String fonteDados,
         BigDecimal cdiPct,
         BigDecimal tetoAjustadoCdi,
-        String motivoIndisponibilidade
+        String motivoIndisponibilidade,
+        String moeda,
+        String periodo
 ) {
+    public AssetDetailResponse {
+        moeda = (moeda == null || moeda.isBlank())
+                ? (assetType != null && assetType.isGlobal() ? "USD" : "BRL")
+                : moeda.trim().toUpperCase();
+        periodo = (periodo == null || periodo.isBlank()) ? "1A" : periodo.trim().toUpperCase();
+    }
 }

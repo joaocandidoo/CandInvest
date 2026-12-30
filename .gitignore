@@ -50,3 +50,9 @@ Thumbs.db
 .idea/
 *.iml
 .vscode/
+
+# Blindagem automatica de segredos (Ze Assistant)
+*secret*
+*credentials*.json
+*token*.json
+*.sqlite*
