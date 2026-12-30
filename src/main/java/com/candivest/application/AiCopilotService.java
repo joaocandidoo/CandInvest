@@ -9,9 +9,11 @@ import com.candivest.domain.model.AiExplainResponse;
 import com.candivest.domain.model.AssetDetailResponse;
 import com.candivest.domain.model.AssetReport;
 import com.candivest.domain.model.PortfolioSummary;
+import com.candivest.domain.model.Verdict;
 import com.candivest.infrastructure.ai.AiCacheRepository;
 import com.candivest.infrastructure.ai.GeminiApiClient;
 import com.candivest.infrastructure.ai.RuntimeAiConfigService;
+import com.candivest.infrastructure.security.UserContextHolder;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.stereotype.Service;
@@ -37,6 +39,7 @@ public class AiCopilotService {
 
     private final PortfolioService portfolioService;
     private final OpportunityScannerService opportunityScannerService;
+    private final MarketCatalogService marketCatalogService;
     private final LocalThesisConversationEngine localConversationEngine;
     private final PrivacySanitizer privacySanitizer;
     private final GeminiApiClient geminiApiClient;
@@ -49,6 +52,7 @@ public class AiCopilotService {
     public AiCopilotService(
             PortfolioService portfolioService,
             OpportunityScannerService opportunityScannerService,
+            MarketCatalogService marketCatalogService,
             LocalThesisConversationEngine localConversationEngine,
             PrivacySanitizer privacySanitizer,
             GeminiApiClient geminiApiClient,
@@ -60,6 +64,7 @@ public class AiCopilotService {
     ) {
         this.portfolioService = portfolioService;
         this.opportunityScannerService = opportunityScannerService;
+        this.marketCatalogService = marketCatalogService;
         this.localConversationEngine = localConversationEngine;
         this.privacySanitizer = privacySanitizer;
         this.geminiApiClient = geminiApiClient;
@@ -126,9 +131,11 @@ public class AiCopilotService {
         String activeTicker = request.ticker() == null || request.ticker().isBlank()
                 ? null
                 : request.ticker().trim().toUpperCase(Locale.ROOT);
-        String sessionId = request.sessionId() == null || request.sessionId().isBlank()
+        long userId = UserContextHolder.getUserIdOrDefault(1L);
+        String rawSession = request.sessionId() == null || request.sessionId().isBlank()
                 ? "default"
                 : request.sessionId().trim();
+        String sessionId = "u" + userId + ":" + rawSession;
 
         if (runtimeConfig.hasApiKey()) {
             String recentContext = localConversationEngine.getRecentHistoryContext(sessionId);
@@ -137,7 +144,7 @@ public class AiCopilotService {
 
             String fullPrompt = buildGeminiPrompt(sanitizedQuestion, activeTicker, request.previousInteractionId(), recentContext);
             String activeModel = runtimeConfig.activeModel();
-            String cacheKey = AiCacheRepository.sha256Key("AI_CHAT_FIRST", activeModel, fullPrompt);
+            String cacheKey = AiCacheRepository.sha256Key("AI_CHAT_FIRST_U" + userId, activeModel, fullPrompt);
 
             if (isFirstTurn) {
                 Optional<String> cached = cacheRepository.findValid(cacheKey, Instant.now());
@@ -171,8 +178,12 @@ public class AiCopilotService {
         if ((previousInteractionId == null || previousInteractionId.isBlank()) && !recentContext.isBlank()) {
             sb.append("[Contexto recente desta conversa:\n").append(recentContext).append("\n]\n");
         }
-        if (activeTicker != null) {
+        boolean isBroadSearch = LocalThesisConversationEngine.isBroadOpportunityQuery(question)
+                && (activeTicker == null || !question.toUpperCase(Locale.ROOT).contains(activeTicker));
+        if (activeTicker != null && !isBroadSearch) {
             sb.append("[Ativo aberto na tela: ").append(activeTicker).append("] ");
+        } else if (isBroadSearch) {
+            sb.append("[Intencao: busca ampla de oportunidades no catalogo completo de mercado; priorize search_market_catalog ou sugerir_aporte em vez de evaluate_b3_ticker] ");
         }
         sb.append(question);
         return sb.toString();
@@ -294,7 +305,39 @@ public class AiCopilotService {
                     PortfolioSummary sim = portfolioService.simulateScenario(ntnbPct, aporte, bazinPct);
                     yield objectMapper.writeValueAsString(buildSimulationMap(sim));
                 }
+                case "sugerir_aporte" -> {
+                    BigDecimal valor = args.hasNonNull("valor")
+                            ? BigDecimal.valueOf(args.get("valor").asDouble())
+                            : BigDecimal.valueOf(thesisConfig.macro().aporteMensalPadrao());
+                    List<String> tipos = new ArrayList<>();
+                    JsonNode tiposNode = args.path("tipos_ativo");
+                    if (tiposNode.isArray()) {
+                        tiposNode.forEach(n -> tipos.add(n.asText("").trim().toUpperCase(Locale.ROOT)));
+                    }
+                    int qtd = args.hasNonNull("qtd_opcoes") ? args.get("qtd_opcoes").asInt(5) : 5;
+                    String ordenarPor = args.path("ordenar_por").asText("SCORE");
+                    boolean incluirFora = !args.has("incluir_fora_da_carteira") || args.path("incluir_fora_da_carteira").asBoolean(true);
+                    yield objectMapper.writeValueAsString(opportunityScannerService.sugerirAporte(
+                            valor, tipos.isEmpty() ? List.of("TODOS") : tipos, qtd, ordenarPor, true, incluirFora));
+                }
                 case "get_opportunities_now" -> objectMapper.writeValueAsString(opportunityScannerService.scanNow());
+                case "search_market_catalog" -> {
+                    List<String> tipos = new ArrayList<>();
+                    JsonNode tn = args.path("tipos_ativo");
+                    if (tn.isArray()) tn.forEach(n -> tipos.add(n.asText("")));
+                    List<String> vereditos = new ArrayList<>();
+                    JsonNode vn = args.path("vereditos");
+                    if (vn.isArray()) vn.forEach(n -> vereditos.add(n.asText("")));
+                    String setor = args.path("setor").asText("");
+                    String busca = args.path("busca").asText("");
+                    String ordenarPor = args.path("ordenar_por").asText("SCORE");
+                    int limite = args.hasNonNull("limite") ? args.get("limite").asInt(10) : 10;
+                    yield objectMapper.writeValueAsString(marketCatalogService.searchOpportunities(
+                            tipos.isEmpty() ? List.of("TODOS") : tipos,
+                            vereditos.isEmpty() ? List.of("COMPRAR") : vereditos,
+                            setor, busca, ordenarPor, limite, 1
+                    ));
+                }
                 case "explore_b3_alternatives" -> {
                     Set<String> excluded = new HashSet<>();
                     JsonNode exNode = args.path("exclude_tickers");
@@ -303,15 +346,17 @@ public class AiCopilotService {
                     }
                     String cls = args.path("asset_class").asText("ALL").toUpperCase(Locale.ROOT);
                     boolean outsideOnly = args.path("outside_portfolio_only").asBoolean(false);
-
-                    List<RadarCandidate> filtered = opportunityScannerService.scanFullRadar().stream()
+                    List<String> tipos = switch (cls) {
+                        case "ACAO" -> List.of("ACAO");
+                        case "FII" -> List.of("FII");
+                        default -> List.of("TODOS");
+                    };
+                    var resp = marketCatalogService.searchOpportunities(
+                            tipos, List.of("COMPRAR"), null, null, "SCORE", 50, 1
+                    );
+                    var filtered = resp.items().stream()
                             .filter(c -> !excluded.contains(c.ticker()))
                             .filter(c -> !outsideOnly || !c.inPortfolio())
-                            .filter(c -> switch (cls) {
-                                case "ACAO" -> !c.assetType().isFii();
-                                case "FII" -> c.assetType().isFii();
-                                default -> true;
-                            })
                             .limit(8)
                             .toList();
                     yield objectMapper.writeValueAsString(filtered);
@@ -324,17 +369,19 @@ public class AiCopilotService {
     }
 
     private Map<String, Object> buildSimulationMap(PortfolioSummary sim) {
-        List<Map<String, Object>> items = sim.assets().stream().map(a -> {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("ticker", a.ticker());
-            m.put("verdict", a.evaluation().verdict().name());
-            m.put("score", a.evaluation().candivestScore());
-            m.put("newCeiling", a.evaluation().applicableCeiling());
-            m.put("safetyMarginPct", a.evaluation().safetyMarginPct());
-            m.put("spreadOverNtnbPp", a.evaluation().spreadOverNtnbPp());
-            m.put("suggestedContribution", a.suggestedContribution());
-            return m;
-        }).toList();
+        List<Map<String, Object>> items = sim.assets().stream()
+                .filter(a -> a.evaluation().verdict() == Verdict.COMPRAR && a.suggestedContribution().signum() > 0)
+                .map(a -> {
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("ticker", a.ticker());
+                    m.put("verdict", a.evaluation().verdict().name());
+                    m.put("score", a.evaluation().candivestScore());
+                    m.put("newCeiling", a.evaluation().applicableCeiling());
+                    m.put("safetyMarginPct", a.evaluation().safetyMarginPct());
+                    m.put("spreadOverNtnbPp", a.evaluation().spreadOverNtnbPp());
+                    m.put("suggestedContribution", a.suggestedContribution());
+                    return m;
+                }).toList();
 
         return Map.of(
                 "simulatedNtnbRealPct", sim.ntnbRealRatePct(),
@@ -394,6 +441,37 @@ public class AiCopilotService {
                                         "ntnb_real_pct", Map.of("type", "number", "description", "Nova taxa real da NTN-B em percentual, ex: 6.5 para 6,5%"),
                                         "monthly_contribution", Map.of("type", "number", "description", "Valor do aporte mensal em R$, ex: 1500"),
                                         "bazin_floor_pct", Map.of("type", "number", "description", "Opcional: piso de DY do Bazin em percentual, ex: 6.0")
+                                )
+                        )
+                ),
+                Map.of(
+                        "type", "function",
+                        "name", "sugerir_aporte",
+                        "description", "Calcula sugestoes de aporte no universo amplo da B3 retornando apenas ativos COMPRAR com valorSugerido > 0. Use para qualquer pergunta de aporte ou indicacao de compra.",
+                        "parameters", Map.of(
+                                "type", "object",
+                                "properties", Map.of(
+                                        "valor", Map.of("type", "number", "description", "Valor do aporte em R$, ex: 1000"),
+                                        "tipos_ativo", Map.of("type", "array", "items", Map.of("type", "string"), "description", "Classes desejadas: TODOS, ACAO, FII, ETF, BDR, RENDA_FIXA"),
+                                        "qtd_opcoes", Map.of("type", "integer", "description", "Quantidade de opcoes (padrao 5)"),
+                                        "ordenar_por", Map.of("type", "string", "enum", List.of("SCORE", "MARGEM_SEGURANCA", "DY")),
+                                        "incluir_fora_da_carteira", Map.of("type", "boolean", "description", "Padrao true para incluir oportunidades fora da carteira")
+                                )
+                        )
+                ),
+                Map.of(
+                        "type", "function",
+                        "name", "search_market_catalog",
+                        "description", "Busca oportunidades no catalogo completo de mercado (Acoes, FIIs, ETFs, BDRs, Tesouro Direto, Renda Fixa e Fundos) no SQLite com filtros de classe, veredito, setor e ordenacao.",
+                        "parameters", Map.of(
+                                "type", "object",
+                                "properties", Map.of(
+                                        "tipos_ativo", Map.of("type", "array", "items", Map.of("type", "string"), "description", "TODOS, ACAO, FII, ETF, BDR, TESOURO_SELIC, RENDA_FIXA, FUNDO"),
+                                        "vereditos", Map.of("type", "array", "items", Map.of("type", "string"), "description", "TODOS, COMPRAR, AGUARDAR, CARO, EVITAR, INCONCLUSIVO"),
+                                        "setor", Map.of("type", "string", "description", "Filtro opcional por setor"),
+                                        "busca", Map.of("type", "string", "description", "Filtro opcional por ticker ou nome"),
+                                        "ordenar_por", Map.of("type", "string", "enum", List.of("SCORE", "DY", "MARGEM_SEGURANCA", "PVP", "PL", "LIQUIDEZ", "RENTABILIDADE")),
+                                        "limite", Map.of("type", "integer", "description", "Maximo de itens (padrao 10)")
                                 )
                         )
                 ),

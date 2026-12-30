@@ -5,16 +5,30 @@ import com.candivest.domain.model.AssetFundamentals;
 import com.candivest.domain.model.AssetType;
 import com.candivest.domain.model.RuleResult;
 import com.candivest.domain.model.RuleStatus;
+import com.candivest.infrastructure.market.MarketDataProvider;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Locale;
+import java.util.Optional;
 
 @Component
 public class ValuationRule implements ThesisRule {
 
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
+
+    private final MarketDataProvider marketDataProvider;
+
+    public ValuationRule() {
+        this(null);
+    }
+
+    @Autowired
+    public ValuationRule(MarketDataProvider marketDataProvider) {
+        this.marketDataProvider = marketDataProvider;
+    }
 
     public record ValuationMetrics(
             BigDecimal bazin6Ceiling,
@@ -23,17 +37,65 @@ public class ValuationRule implements ThesisRule {
             BigDecimal applicableCeiling,
             BigDecimal safetyMarginPct,
             BigDecimal pvpRatio,
-            BigDecimal spreadOverNtnbPp
+            BigDecimal spreadOverNtnbPp,
+            BigDecimal tetoAjustadoCdi,
+            BigDecimal cdiRate,
+            String motivoIndisponibilidade
     ) {}
+
+    // CDI oficial em % a.a. via BCB SGS (cache diario), com fallback deterministico selicPct - 0,10.
+    public double resolveCdiPct(ThesisConfig config) {
+        Optional<Double> official = marketDataProvider != null
+                ? marketDataProvider.getOfficialCdiPct()
+                : Optional.empty();
+        if (official.isPresent() && official.get() > 0.0) {
+            return official.get();
+        }
+        double selicPct = config.macro().selicNominal() * 100.0;
+        return selicPct > 0.10 ? selicPct - 0.10 : Math.max(0.0, selicPct);
+    }
+
+    // Teto Ajustado (CDI) = tetoBarsi * (6.0 / cdiPct) sempre que tetoBarsi > 0 e cdiPct > 0.
+    private BigDecimal tetoCdi(double tetoBarsi, double cdiPct) {
+        if (tetoBarsi <= 0.0 || cdiPct <= 0.0) {
+            return null;
+        }
+        return scale2(tetoBarsi * (6.0 / cdiPct));
+    }
+
+    private String buildUnavailabilityReason(AssetFundamentals asset, double effectiveDpa) {
+        java.util.List<String> reasons = new java.util.ArrayList<>();
+        if (effectiveDpa <= 0.0 && !asset.isMissing(AssetFundamentals.DIVIDENDOS)) {
+            reasons.add(asset.assetType().isFii()
+                    ? "Sem rendimentos nos ultimos 12m"
+                    : "Sem dividendos nos ultimos 12m (Teto Barsi/CDI inaplicavel)");
+        }
+        if (!asset.assetType().isFii()) {
+            if (asset.eps() < 0.0 && !asset.isMissing(AssetFundamentals.LPA)) {
+                reasons.add("LPA negativo (Graham inaplicavel)");
+            } else if (asset.eps() == 0.0 && !asset.isMissing(AssetFundamentals.LPA)) {
+                reasons.add("LPA zerado (Graham inaplicavel)");
+            }
+            if (asset.bookValuePerShare() <= 0.0 && !asset.isMissing(AssetFundamentals.VPA)) {
+                reasons.add("VPA negativo/zerado (Graham inaplicavel)");
+            }
+        }
+        return reasons.isEmpty() ? null : String.join("; ", reasons);
+    }
 
     // Unica fonte de verdade para tetos e margem de seguranca (sem duplicar formula no engine).
     public ValuationMetrics calculateMetrics(AssetFundamentals asset, BigDecimal currentPrice, ThesisConfig config) {
         double price = currentPrice.doubleValue();
         double ntnb = config.macro().ntnbReal();
         double pvp = asset.bookValuePerShare() > 0 ? price / asset.bookValuePerShare() : 0.0;
+        double effectiveDpa = asset.avgDividendPerShare() > 0
+                ? asset.avgDividendPerShare()
+                : (asset.dividendYield12m() > 0 && price > 0 ? asset.dividendYield12m() * price : 0.0);
+        double cdiPct = resolveCdiPct(config);
+        String motivo = buildUnavailabilityReason(asset, effectiveDpa);
 
         if (asset.assetType().isFii()) {
-            double currentDy = price > 0 ? asset.avgDividendPerShare() / price : asset.dividendYield12m();
+            double currentDy = price > 0 && effectiveDpa > 0 ? effectiveDpa / price : asset.dividendYield12m();
             double spreadPp = (currentDy - ntnb) * 100.0;
             double maxPvp = asset.assetType() == AssetType.FII_TIJOLO
                     ? config.fiis().pvpMaxTijolo()
@@ -41,23 +103,28 @@ public class ValuationRule implements ThesisRule {
 
             double pvpCeiling = asset.bookValuePerShare() * maxPvp;
             double yieldRequired = ntnb + config.fiis().spreadNtnbMinimo();
-            double ntnbCeiling = yieldRequired > 0 ? asset.avgDividendPerShare() / yieldRequired : 0.0;
-            double bazin6 = asset.avgDividendPerShare() / config.acoes().bazinPisoDy();
-            double ceiling = Math.min(pvpCeiling, ntnbCeiling);
+            double ntnbCeiling = yieldRequired > 0 && effectiveDpa > 0 ? effectiveDpa / yieldRequired : 0.0;
+            double bazin6 = effectiveDpa > 0
+                    ? effectiveDpa / config.acoes().bazinPisoDy()
+                    : 0.0;
+            double ceiling = (pvpCeiling > 0 && ntnbCeiling > 0)
+                    ? Math.min(pvpCeiling, ntnbCeiling)
+                    : (pvpCeiling > 0 ? pvpCeiling : ntnbCeiling);
             double marginPct = ceiling > 0 ? ((ceiling - price) / ceiling) * 100.0 : -100.0;
 
             return new ValuationMetrics(
                     scale2(bazin6), scale2(ntnbCeiling), BigDecimal.ZERO,
-                    scale2(ceiling), scale2(marginPct), scale2(pvp), scale2(spreadPp)
+                    scale2(ceiling), scale2(marginPct), scale2(pvp), scale2(spreadPp),
+                    tetoCdi(bazin6, cdiPct), scale2(cdiPct), motivo
             );
         }
 
-        double bazin6 = asset.avgDividendPerShare() > 0
-                ? asset.avgDividendPerShare() / config.acoes().bazinPisoDy()
+        double bazin6 = effectiveDpa > 0
+                ? effectiveDpa / config.acoes().bazinPisoDy()
                 : 0.0;
         double requiredDy = Math.max(config.acoes().bazinPisoDy(), ntnb);
-        double ntnbCeiling = asset.avgDividendPerShare() > 0
-                ? asset.avgDividendPerShare() / requiredDy
+        double ntnbCeiling = effectiveDpa > 0
+                ? effectiveDpa / requiredDy
                 : 0.0;
         double graham = (asset.eps() > 0 && asset.bookValuePerShare() > 0)
                 ? Math.sqrt(22.5 * asset.eps() * asset.bookValuePerShare())
@@ -65,17 +132,23 @@ public class ValuationRule implements ThesisRule {
 
         double applicable = pickConservativeCeiling(ntnbCeiling, graham, bazin6);
         double marginPct = applicable > 0 ? ((applicable - price) / applicable) * 100.0 : -100.0;
-        double currentDy = price > 0 ? asset.avgDividendPerShare() / price : asset.dividendYield12m();
+        double currentDy = price > 0 && effectiveDpa > 0 ? effectiveDpa / price : asset.dividendYield12m();
         double spreadPp = (currentDy - ntnb) * 100.0;
 
         return new ValuationMetrics(
                 scale2(bazin6), scale2(ntnbCeiling), scale2(graham),
-                scale2(applicable), scale2(marginPct), scale2(pvp), scale2(spreadPp)
+                scale2(applicable), scale2(marginPct), scale2(pvp), scale2(spreadPp),
+                tetoCdi(bazin6, cdiPct), scale2(cdiPct), motivo
         );
     }
 
     @Override
     public RuleResult evaluate(AssetFundamentals asset, BigDecimal currentPrice, ThesisConfig config) {
+        if (asset.isMissing(AssetFundamentals.DIVIDENDOS)
+                || (asset.assetType().isFii() && asset.isMissing(AssetFundamentals.VPA))) {
+            return Inconclusive.of("Valuation", "Valuation (Teto Barsi / NTN-B)",
+                    asset.isMissing(AssetFundamentals.DIVIDENDOS) ? "dividendos 12m" : "VPA", "Tese Candivest");
+        }
         ValuationMetrics m = calculateMetrics(asset, currentPrice, config);
         return asset.assetType().isFii()
                 ? evaluateFii(asset, m, config)

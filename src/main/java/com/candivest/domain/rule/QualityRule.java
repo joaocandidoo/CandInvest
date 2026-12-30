@@ -49,13 +49,25 @@ public class QualityRule implements ThesisRule {
     }
 
     private RuleResult evaluateStockQuality(AssetFundamentals asset, ThesisConfig config) {
-        if (asset.roe() <= 0 && asset.roe5yAvg() <= 0) {
+        if (asset.isMissing(AssetFundamentals.ROE)) {
+            return Inconclusive.of("Qualidade", "Qualidade & Rentabilidade (ROE)", "ROE", "Tese Candivest (Secao 4)");
+        }
+        if (asset.roe() < 0) {
             return new RuleResult(
-                    "Qualidade", "Qualidade & Rentabilidade (Consulta Ao Vivo)",
-                    String.format(PT_BR, "Liq. R$ %.1f mi/dia", asset.dailyLiquidity() / 1_000_000.0),
-                    RuleStatus.ISENTO, 72,
-                    "Cotacao, liquidez e dividendos 12m vieram ao vivo; confira ROE e balanco completo na CVM/Bigdata antes de aportar.",
-                    "Tese Candivest (Modo Busca Ao Vivo)"
+                    "Qualidade", "Qualidade & Rentabilidade (ROE / Prejuizo)",
+                    String.format(PT_BR, "ROE %.1f%%", asset.roe() * 100),
+                    RuleStatus.ALERTA, 15,
+                    String.format(PT_BR, "ROE negativo (%.1f%%), indicando prejuizo operacional recente; fora do padrao de qualidade da tese.", asset.roe() * 100),
+                    "Buffett / Piotroski (Tese Secao 4)"
+            );
+        }
+        if (asset.roe() == 0 && asset.roe5yAvg() <= 0) {
+            return new RuleResult(
+                    "Qualidade", "Qualidade & Rentabilidade (ROE)",
+                    "ROE 0,0%",
+                    RuleStatus.ALERTA, 30,
+                    "ROE zerado no periodo recente; rentabilidade abaixo do minimo exigido pela tese.",
+                    "Buffett / Piotroski (Tese Secao 4)"
             );
         }
 

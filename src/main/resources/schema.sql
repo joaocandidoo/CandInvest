@@ -1,5 +1,25 @@
+CREATE TABLE IF NOT EXISTS users (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    login TEXT NOT NULL UNIQUE COLLATE NOCASE,
+    password_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS user_sessions (
+    token_hash TEXT PRIMARY KEY,
+    user_id INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions (user_id);
+CREATE INDEX IF NOT EXISTS idx_user_sessions_expires ON user_sessions (expires_at);
+
 CREATE TABLE IF NOT EXISTS trades (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL DEFAULT 1,
     trade_date TEXT NOT NULL,
     ticker TEXT NOT NULL,
     asset_type TEXT NOT NULL,
@@ -8,10 +28,8 @@ CREATE TABLE IF NOT EXISTS trades (
     unit_price REAL NOT NULL CHECK (unit_price >= 0),
     fees REAL NOT NULL DEFAULT 0 CHECK (fees >= 0),
     source TEXT NOT NULL DEFAULT 'CSV_B3',
-    UNIQUE(trade_date, ticker, operation_type, quantity, unit_price, fees)
+    UNIQUE(user_id, trade_date, ticker, operation_type, quantity, unit_price, fees)
 );
-
-CREATE INDEX IF NOT EXISTS idx_trades_ticker_date ON trades (ticker, trade_date);
 
 CREATE TABLE IF NOT EXISTS asset_fundamentals (
     ticker TEXT PRIMARY KEY,
@@ -44,7 +62,8 @@ CREATE TABLE IF NOT EXISTS asset_fundamentals (
     catalysts TEXT,
     risks TEXT,
     data_source TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    missing_fields TEXT NOT NULL DEFAULT ''
 );
 
 CREATE TABLE IF NOT EXISTS quote_cache (
@@ -77,3 +96,35 @@ CREATE TABLE IF NOT EXISTS qualitative_red_flags (
     model TEXT NOT NULL,
     evaluated_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS market_catalog (
+    ticker TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    tipo_ativo TEXT NOT NULL,
+    asset_type TEXT NOT NULL,
+    sector TEXT NOT NULL,
+    price REAL NOT NULL DEFAULT 0,
+    pl REAL,
+    pvp REAL,
+    dy_pct REAL NOT NULL DEFAULT 0,
+    roe_pct REAL,
+    div_liq_ebitda REAL,
+    liquidez_diaria REAL NOT NULL DEFAULT 0,
+    rentabilidade_anual_pct REAL NOT NULL DEFAULT 0,
+    teto_aplicavel REAL,
+    teto_barsi6 REAL,
+    teto_ajustado_cdi REAL,
+    cdi_pct REAL,
+    margem_seguranca_pct REAL NOT NULL DEFAULT 0,
+    spread_ntnb_pp REAL NOT NULL DEFAULT 0,
+    verdict TEXT NOT NULL,
+    score INTEGER NOT NULL DEFAULT 0,
+    short_summary TEXT NOT NULL DEFAULT '',
+    motivo_indisponibilidade TEXT,
+    campos_faltantes TEXT NOT NULL DEFAULT '',
+    fonte_dados TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_market_catalog_tipo_verdict ON market_catalog (tipo_ativo, verdict, score DESC);
+CREATE INDEX IF NOT EXISTS idx_market_catalog_verdict_score ON market_catalog (verdict, score DESC);

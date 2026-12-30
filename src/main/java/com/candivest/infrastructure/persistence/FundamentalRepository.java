@@ -32,8 +32,8 @@ public class FundamentalRepository {
                     roe, roe_5y_avg, net_debt_to_ebitda, current_ratio, payout_ratio,
                     payout_above_100_two_years, loss_in_two_of_last_three_years, negative_ocf_with_positive_profit,
                     recurring_dilution, piotroski_score, altman_z_double_prime, daily_liquidity,
-                    vacancy_rate, largest_tenant_share, target_weight, catalysts, risks, data_source, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    vacancy_rate, largest_tenant_share, target_weight, catalysts, risks, data_source, updated_at, missing_fields
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(ticker) DO UPDATE SET
                     name = excluded.name,
                     reference_price = excluded.reference_price,
@@ -49,7 +49,8 @@ public class FundamentalRepository {
                     catalysts = excluded.catalysts,
                     risks = excluded.risks,
                     data_source = excluded.data_source,
-                    updated_at = excluded.updated_at
+                    updated_at = excluded.updated_at,
+                    missing_fields = excluded.missing_fields
                 """;
         for (AssetFundamentals a : items) {
             jdbc.update(sql,
@@ -61,9 +62,18 @@ public class FundamentalRepository {
                     a.negativeOcfWithPositiveProfit() ? 1 : 0, a.recurringDilution() ? 1 : 0,
                     a.piotroskiScore(), a.altmanZDoublePrime(), a.dailyLiquidity(),
                     a.vacancyRate(), a.largestTenantShare(), a.targetWeight(),
-                    a.catalysts(), a.risks(), a.dataSource(), a.updatedAt()
+                    a.catalysts(), a.risks(), a.dataSource(), a.updatedAt(),
+                    String.join(",", a.missingFields())
             );
         }
+    }
+
+    private static java.util.Set<String> parseMissing(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return java.util.Set.of();
+        }
+        return java.util.Arrays.stream(raw.split(",")).map(String::trim).filter(s -> !s.isEmpty())
+                .collect(Collectors.toSet());
     }
 
     public Map<String, AssetFundamentals> findAllAsMap() {
@@ -100,7 +110,8 @@ public class FundamentalRepository {
                         rs.getString("catalysts"),
                         rs.getString("risks"),
                         rs.getString("data_source"),
-                        rs.getString("updated_at")
+                        rs.getString("updated_at"),
+                        parseMissing(rs.getString("missing_fields"))
                 )
         );
         return list.stream().collect(Collectors.toMap(AssetFundamentals::ticker, Function.identity()));

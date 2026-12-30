@@ -17,7 +17,7 @@ $url = "http://localhost:8080"
 
 function Test-CandivestUp {
     try {
-        $resp = Invoke-WebRequest -Uri "$url/api/portfolio" -UseBasicParsing -TimeoutSec 2
+        $resp = Invoke-WebRequest -Uri "$url/api/auth/me" -UseBasicParsing -TimeoutSec 2
         return ($resp.StatusCode -eq 200)
     } catch {
         return $false

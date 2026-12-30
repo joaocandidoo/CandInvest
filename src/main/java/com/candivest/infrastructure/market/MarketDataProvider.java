@@ -21,6 +21,43 @@ public interface MarketDataProvider {
             String displayName
     ) {}
 
+    record MacroRates(double selicPct, double cdiPct, double ipcaPct) {}
+
+    record FundamentusStockRow(
+            String ticker,
+            double price,
+            Double pl,
+            Double pvp,
+            Double dy,
+            Double pEbit,
+            Double evEbit,
+            Double evEbitda,
+            Double currentRatio,
+            Double roe,
+            double liquidity2m,
+            Double divBrutPatrim
+    ) {}
+
+    record FundamentusFiiRow(
+            String ticker,
+            String segment,
+            double price,
+            Double ffoYield,
+            Double dy,
+            Double pvp,
+            double liquidity,
+            Double vacancy
+    ) {}
+
+    record BrapiListRow(
+            String ticker,
+            String name,
+            double close,
+            double volume,
+            String sector,
+            String type
+    ) {}
+
     Quote getQuote(String ticker, double fallbackReferencePrice);
 
     Quote getFreshQuoteNow(String ticker, double fallbackReferencePrice);
@@ -28,4 +65,28 @@ public interface MarketDataProvider {
     AssetHistory getHistory(String ticker, double fallbackPrice, double fallbackAnnualDividend);
 
     Optional<AssetFundamentals> fetchLiveFundamentals(String ticker);
+
+    default Optional<Double> getOfficialCdiPct() {
+        return Optional.empty();
+    }
+
+    default Optional<MacroRates> getOfficialMacroRates() {
+        return Optional.empty();
+    }
+
+    default List<FundamentusStockRow> fetchFundamentusStocksTable() {
+        return List.of();
+    }
+
+    default List<FundamentusFiiRow> fetchFundamentusFiisTable() {
+        return List.of();
+    }
+
+    default List<BrapiListRow> fetchBrapiQuoteList(String type) {
+        return List.of();
+    }
+
+    default boolean isMarketEnabled() {
+        return false;
+    }
 }

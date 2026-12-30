@@ -42,9 +42,17 @@ public class ThesisEngine {
 
         boolean blocked = results.stream().anyMatch(r -> r.status() == RuleStatus.BLOQUEADO);
         int score = calculateWeightedScore(results, blocked, activeConfig);
-        Verdict verdict = resolveVerdict(asset, metrics, score, blocked, activeConfig);
-        String shortSummary = buildShortSummary(asset, metrics, verdict, results, activeConfig);
-        String decisionMessage = buildDetailedMessage(asset, currentPrice, metrics, verdict, results);
+        List<String> missing = asset.applicableMissing();
+        Verdict verdict = (!blocked && !missing.isEmpty())
+                ? Verdict.INCONCLUSIVO
+                : resolveVerdict(asset, metrics, score, blocked, activeConfig);
+        String shortSummary = verdict == Verdict.INCONCLUSIVO
+                ? "Dados insuficientes da fonte: " + String.join(", ", missing) + ". Selo COMPRAR bloqueado."
+                : buildShortSummary(asset, metrics, verdict, results, activeConfig);
+        String decisionMessage = verdict == Verdict.INCONCLUSIVO
+                ? "Analise inconclusiva: a API nao retornou " + String.join(", ", missing)
+                + ". Nenhum valor padrao foi assumido; regras sem dado valem 0 pontos."
+                : buildDetailedMessage(asset, currentPrice, metrics, verdict, results);
 
         return new ThesisEvaluation(
                 verdict,
@@ -59,7 +67,13 @@ public class ThesisEngine {
                 metrics.spreadOverNtnbPp(),
                 shortSummary,
                 decisionMessage,
-                results
+                results,
+                metrics.bazin6Ceiling(),
+                metrics.tetoAjustadoCdi(),
+                metrics.cdiRate(),
+                verdict.name(),
+                missing,
+                metrics.motivoIndisponibilidade()
         );
     }
 
@@ -137,6 +151,7 @@ public class ThesisEngine {
                     : String.format(PT_BR, "Empresa boa, porem com margem curta (%.1f%%) para novo aporte.", m.safetyMarginPct().doubleValue()));
             case CARO -> String.format(PT_BR, "Qualidade alta, mas preco acima do teto de renda passiva (R$ %.2f).",
                     m.applicableCeiling().doubleValue());
+            case INCONCLUSIVO -> "Dados insuficientes para uma conclusao.";
             case EVITAR -> results.stream()
                     .filter(r -> r.status() == RuleStatus.BLOQUEADO)
                     .findFirst()

@@ -3,162 +3,527 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Candivest — Consolidador &amp; Motor de Tese B3</title>
+  <title>CandInvest — Private Wealth &amp; Motor de Renda Passiva B3</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
 
-  <header class="topbar">
-    <div class="topbar-inner">
-      <div class="brand" id="brand-home" title="Voltar para visao da carteira">
-        <div class="brand-mark">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="22 7 13.5 15.5 8.5 10.5 2 17"></polyline>
-            <polyline points="16 7 22 7 22 13"></polyline>
-          </svg>
-        </div>
+  <!-- =====================================================================
+       TELA DE AUTENTICACAO (LOGIN & CRIAR CONTA)
+       ===================================================================== -->
+  <div id="auth-shell" class="auth-shell hidden">
+    <div class="auth-layout">
+      <section class="auth-showcase">
         <div>
-          <h1 class="brand-title">Candivest</h1>
-          <div class="brand-tag" id="macro-line">Motor de Renda Passiva B3</div>
-        </div>
-      </div>
-
-      <div class="search-box">
-        <form class="search-form" id="search-form">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="2">
-            <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-          </svg>
-          <input id="search-input" type="text" placeholder="Pesquisar qualquer acao ou FII da B3 (ex: ITUB4, PETR4, XPML11)..." autocomplete="off" />
-          <button class="search-btn" type="submit">Analisar</button>
-        </form>
-        <div class="quick-tickers">
-          <span>Pesquisa rapida B3:</span>
-          <button type="button" class="chip-btn" data-ticker="ITUB4">ITUB4</button>
-          <button type="button" class="chip-btn" data-ticker="PETR4">PETR4</button>
-          <button type="button" class="chip-btn" data-ticker="BBSE3">BBSE3</button>
-          <button type="button" class="chip-btn" data-ticker="XPML11">XPML11</button>
-          <button type="button" class="chip-btn" data-ticker="VALE3">VALE3</button>
-        </div>
-      </div>
-
-      <div class="top-actions">
-        <input id="aporte-input" class="ghost-input" type="number" value="1000" min="0" step="100" title="Aporte mensal para simular DCA" />
-        <button id="btn-refresh" class="ghost-btn" type="button">Simular Aporte</button>
-        <button id="btn-explain" class="ghost-btn" type="button">Parecer IA</button>
-        <label class="ghost-btn file-label">
-          Extrair PDF (IA)
-          <input id="pdf-file" type="file" accept=".pdf,application/pdf" class="hidden" />
-        </label>
-        <label class="ghost-btn file-label">
-          Importar CSV
-          <input id="csv-file" type="file" accept=".csv" class="hidden" />
-        </label>
-      </div>
-    </div>
-  </header>
-
-  <div class="workspace">
-    <main>
-      <div id="status-toast" class="status-toast"></div>
-
-      <!-- Painel de Revisao Humana do PDF (Structured Output + Red Flags Decisions API) -->
-      <section id="pdf-review-panel" class="card pdf-review-panel hidden">
-        <div class="section-head">
-          <div>
-            <h2>Revisao Humana — Fundamentos &amp; Red Flags Extraidos do PDF</h2>
-            <span id="pdf-engine-badge" class="section-hint"></span>
-          </div>
-          <button id="btn-cancel-pdf" type="button" class="ghost-btn">Fechar</button>
-        </div>
-
-        <div id="pdf-redflags-preview" class="redflags-row"></div>
-
-        <form id="pdf-confirm-form" class="pdf-form-grid">
-          <label>Ticker B3<input name="ticker" type="text" required /></label>
-          <label>Nome<input name="name" type="text" required /></label>
-          <label>Classe
-            <select name="assetClass">
-              <option value="ACAO">ACAO</option>
-              <option value="FII_TIJOLO">FII_TIJOLO</option>
-              <option value="FII_PAPEL">FII_PAPEL</option>
-            </select>
-          </label>
-          <label>Setor<input name="sector" type="text" /></label>
-          <label>Preco Ref. (R$)<input name="currentPrice" type="number" step="0.01" /></label>
-          <label>VPA (R$)<input name="bookValuePerShare" type="number" step="0.01" /></label>
-          <label>P/VP<input name="pvp" type="number" step="0.01" /></label>
-          <label>DY 12m (decimal)<input name="dividendYield12m" type="number" step="0.0001" /></label>
-          <label>Liquidez Diaria (R$)<input name="dailyLiquidity" type="number" step="1000" /></label>
-          <label>Vacancia (decimal)<input name="vacancyRate" type="number" step="0.001" /></label>
-          <label>Maior Devedor/Inq.<input name="largestTenantShare" type="number" step="0.001" /></label>
-          <label>Div. Liq./EBITDA<input name="netDebtToEbitda" type="number" step="0.01" /></label>
-          <label>ROE (decimal)<input name="roe" type="number" step="0.0001" /></label>
-          <label>Payout (decimal)<input name="payoutRatio" type="number" step="0.0001" /></label>
-          <label class="full-span">Resumo extraido<textarea name="summary" rows="2"></textarea></label>
-          <div class="full-span pdf-actions">
-            <span id="pdf-disclaimer" class="section-hint"></span>
-            <button type="submit" class="search-btn">Confirmar e Salvar no SQLite</button>
-          </div>
-        </form>
-      </section>
-
-      <!-- Parecer Executivo da Carteira (POST /api/portfolio/ai-explain) -->
-      <section id="ai-explain-box" class="card explain-panel hidden">
-        <div class="section-head">
-          <div>
-            <h2>Parecer Executivo da Carteira</h2>
-            <span id="ai-explain-meta" class="section-hint"></span>
-          </div>
-          <button id="btn-close-explain" type="button" class="ghost-btn">Ocultar</button>
-        </div>
-        <div id="ai-explain-body" class="explain-body"></div>
-      </section>
-
-      <!-- VISAO 1: TELA INICIAL -->
-      <div id="home-view">
-        <div id="alerts-box"></div>
-        <div class="kpis" id="kpis"></div>
-
-        <section class="section-block">
-          <div class="section-head">
-            <div class="live-title-group">
-              <h2>Oportunidades Agora</h2>
-              <span class="live-pill" id="live-clock-pill">● Verificando B3 em tempo real...</span>
+          <div class="auth-brand-row">
+            <div class="brand-mark">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d4af6a" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                <path d="M2 17l10 5 10-5"></path>
+                <path d="M2 12l10 5 10-5"></path>
+              </svg>
             </div>
-            <button id="btn-refresh-now" type="button" class="ghost-btn">Atualizar Agora</button>
+            <div>
+              <div class="brand-title-row">
+                <span class="brand-title">CandInvest</span>
+                <span class="brand-tier">Private Wealth</span>
+              </div>
+              <div class="brand-tag">Renda Passiva &amp; Alocacao Quantitativa B3</div>
+            </div>
           </div>
-          <div class="summary-grid" id="opportunities-cards"></div>
-        </section>
 
-        <section class="section-block">
+          <h1 class="auth-headline">Gestao disciplinada de patrimonio e dividendos na B3.</h1>
+          <p class="auth-lead">
+            Consolide acoes e FIIs com rigor fiscal da Receita Federal, avalie preco-teto pela Regra Dual (Bazin 6% + NTN-B) e direcione novos aportes com precisao matematica.
+          </p>
+
+          <ul class="auth-pillars">
+            <li>
+              <span class="pillar-dot">I</span>
+              <div><strong>Carteira Isolada &amp; Segura:</strong> banco SQLite dedicado com senhas criptografadas via BCrypt e sessao autenticada.</div>
+            </li>
+            <li>
+              <span class="pillar-dot">II</span>
+              <div><strong>Cadastro em 1 Passo ou Planilha B3:</strong> digite apenas o ticker ou arraste seu CSV/Excel com deteccao automatica de colunas.</div>
+            </li>
+            <li>
+              <span class="pillar-dot">III</span>
+              <div><strong>Ze IA Acoplado ao Motor Java:</strong> converse, compare ativos e simule cenarios de juros sem calculos improvisados.</div>
+            </li>
+          </ul>
+        </div>
+
+        <div class="auth-foot-note">
+          Estudo tecnico e disciplina quantitativa. 100% da matematica financeira executada de forma deterministica no backend Java.
+        </div>
+      </section>
+
+      <section class="auth-panel">
+        <div class="auth-tabs" role="tablist">
+          <button type="button" class="auth-tab-btn active" id="tab-btn-login" data-auth-mode="login">Entrar</button>
+          <button type="button" class="auth-tab-btn" id="tab-btn-register" data-auth-mode="register">Criar Conta</button>
+        </div>
+
+        <div id="auth-feedback" class="auth-feedback hidden"></div>
+
+        <!-- Formulario de Login -->
+        <form id="login-form" class="auth-form">
+          <div class="field-group">
+            <label for="login-identifier">E-mail ou Usuario</label>
+            <input id="login-identifier" class="field-input" type="text" placeholder="ex: voce@email.com" autocomplete="username" required />
+          </div>
+          <div class="field-group">
+            <label for="login-password">Senha</label>
+            <input id="login-password" class="field-input" type="password" placeholder="Sua senha de acesso" autocomplete="current-password" required />
+          </div>
+          <button type="submit" class="gold-btn" id="btn-login-submit">Acessar Minha Carteira</button>
+        </form>
+
+        <!-- Formulario de Cadastro -->
+        <form id="register-form" class="auth-form hidden">
+          <div class="field-group">
+            <label for="reg-name">Nome Completo</label>
+            <input id="reg-name" class="field-input" type="text" placeholder="Como deseja ser chamado" autocomplete="name" required />
+          </div>
+          <div class="field-group">
+            <label for="reg-login">E-mail ou Usuario</label>
+            <input id="reg-login" class="field-input" type="text" placeholder="ex: joao@candinvest.com" autocomplete="username" required />
+          </div>
+          <div class="field-group">
+            <label for="reg-password">Senha (min. 6 caracteres)</label>
+            <input id="reg-password" class="field-input" type="password" placeholder="Crie uma senha segura" autocomplete="new-password" minlength="6" required />
+          </div>
+          <div class="field-group">
+            <label for="reg-confirm">Confirmar Senha</label>
+            <input id="reg-confirm" class="field-input" type="password" placeholder="Repita a senha" autocomplete="new-password" minlength="6" required />
+          </div>
+          <button type="submit" class="primary-btn" id="btn-register-submit">Criar Conta e Abrir Carteira</button>
+        </form>
+
+        <div class="auth-demo-box">
+          <span>Deseja explorar a carteira demonstrativa migrada?</span>
+          <button type="button" id="btn-fill-demo" class="text-link-btn">Preencher Demo →</button>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       PAINEL AUTENTICADO CANDINVEST
+       ===================================================================== -->
+  <div id="app-shell" class="hidden">
+    <header class="topbar">
+      <div class="topbar-inner">
+        <div class="brand" id="brand-home" title="Voltar para Visao Geral">
+          <div class="brand-mark">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#d4af6a" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+              <path d="M2 17l10 5 10-5"></path>
+              <path d="M2 12l10 5 10-5"></path>
+            </svg>
+          </div>
+          <div>
+            <div class="brand-title-row">
+              <h1 class="brand-title">CandInvest</h1>
+              <span class="brand-tier">Wealth</span>
+            </div>
+            <div class="brand-tag" id="macro-line">Motor Quantitativo de Renda Passiva B3</div>
+          </div>
+        </div>
+
+        <div class="search-box">
+          <form class="search-form" id="search-form">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#7c8794" stroke-width="2">
+              <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+            </svg>
+            <input id="search-input" type="text" placeholder="Consultar ativo na B3 (ex: ITUB4, PETR4, XPML11)..." autocomplete="off" />
+            <button class="gold-btn" type="submit">Analisar</button>
+          </form>
+        </div>
+
+        <div class="top-actions">
+          <button id="btn-open-assets-modal" class="primary-btn" type="button" data-open-add-modal="quick">
+            + Adicionar / Importar Ativos
+          </button>
+          <button id="btn-explain" class="ghost-btn" type="button" title="Gerar parecer executivo da carteira">
+            Parecer Executivo
+          </button>
+          <div class="user-chip">
+            <span class="user-avatar" id="user-avatar-initials">CI</span>
+            <span class="user-name" id="user-display-name">Investidor</span>
+            <button id="btn-logout" class="logout-btn" type="button" title="Encerrar sessao com seguranca">Sair</button>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <div class="workspace">
+      <main>
+        <div id="status-toast" class="status-toast"></div>
+
+        <!-- Painel de Revisao Humana do PDF -->
+        <section id="pdf-review-panel" class="card pdf-review-panel hidden">
           <div class="section-head">
-            <h2>Carteira Consolidada &amp; Aporte Inteligente</h2>
+            <div>
+              <h2>Revisao Humana — Fundamentos &amp; Red Flags Extraidos do PDF</h2>
+              <span id="pdf-engine-badge" class="section-hint"></span>
+            </div>
+            <button id="btn-cancel-pdf" type="button" class="ghost-btn">Fechar</button>
           </div>
-          <div class="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Ativo</th>
-                  <th>Classe</th>
-                  <th class="num">Qtd</th>
-                  <th class="num">PM (RFB)</th>
-                  <th class="num">Atual</th>
-                  <th class="num">Teto Tese</th>
-                  <th class="num">Margem / Spread</th>
-                  <th class="num">Nota</th>
-                  <th>Veredito</th>
-                  <th class="num">Aporte</th>
-                </tr>
-              </thead>
-              <tbody id="portfolio-body"></tbody>
-            </table>
-          </div>
+
+          <div id="pdf-redflags-preview" class="redflags-row"></div>
+
+          <form id="pdf-confirm-form" class="pdf-form-grid">
+            <label>Ticker B3<input name="ticker" type="text" required /></label>
+            <label>Nome<input name="name" type="text" required /></label>
+            <label>Classe
+              <select name="assetClass">
+                <option value="ACAO">ACAO</option>
+                <option value="FII_TIJOLO">FII_TIJOLO</option>
+                <option value="FII_PAPEL">FII_PAPEL</option>
+              </select>
+            </label>
+            <label>Setor<input name="sector" type="text" /></label>
+            <label>Preco Ref. (R$)<input name="currentPrice" type="number" step="0.01" /></label>
+            <label>VPA (R$)<input name="bookValuePerShare" type="number" step="0.01" /></label>
+            <label>P/VP<input name="pvp" type="number" step="0.01" /></label>
+            <label>DY 12m (decimal)<input name="dividendYield12m" type="number" step="0.0001" /></label>
+            <label>Liquidez Diaria (R$)<input name="dailyLiquidity" type="number" step="1000" /></label>
+            <label>Vacancia (decimal)<input name="vacancyRate" type="number" step="0.001" /></label>
+            <label>Maior Devedor/Inq.<input name="largestTenantShare" type="number" step="0.001" /></label>
+            <label>Div. Liq./EBITDA<input name="netDebtToEbitda" type="number" step="0.01" /></label>
+            <label>ROE (decimal)<input name="roe" type="number" step="0.0001" /></label>
+            <label>Payout (decimal)<input name="payoutRatio" type="number" step="0.0001" /></label>
+            <label class="full-span">Resumo extraido<textarea name="summary" rows="2"></textarea></label>
+            <div class="full-span pdf-actions">
+              <span id="pdf-disclaimer" class="section-hint"></span>
+              <button type="submit" class="primary-btn">Confirmar e Salvar no SQLite</button>
+            </div>
+          </form>
         </section>
 
-        <section class="section-block">
-          <details class="sql-accordion">
-            <summary>Ver auditoria SQL direta do banco SQLite (compras, proventos e taxas)</summary>
-            <div class="table-wrap sql-table-box">
+        <!-- Parecer Executivo da Carteira -->
+        <section id="ai-explain-box" class="card explain-panel hidden">
+          <div class="section-head">
+            <div>
+              <h2>Parecer Executivo da Carteira</h2>
+              <span id="ai-explain-meta" class="section-hint"></span>
+            </div>
+            <button id="btn-close-explain" type="button" class="ghost-btn">Ocultar</button>
+          </div>
+          <div id="ai-explain-body" class="explain-body"></div>
+        </section>
+
+        <!-- VISAO PRINCIPAL ORGANIZADA EM ABAS -->
+        <div id="home-view">
+          <div class="nav-bar-row">
+            <nav class="main-tabs" id="main-tabs" aria-label="Secoes do painel">
+              <button type="button" class="nav-tab active" data-nav-tab="overview">Visao Geral</button>
+              <button type="button" class="nav-tab" data-nav-tab="opportunities">
+                Oportunidades <span class="tab-count" id="tab-opp-count">0</span>
+              </button>
+              <button type="button" class="nav-tab" data-nav-tab="portfolio">
+                Minha Carteira <span class="tab-count" id="tab-port-count">0</span>
+              </button>
+              <button type="button" class="nav-tab" data-nav-tab="audit">Auditoria / Dados</button>
+            </nav>
+
+            <div class="quick-tickers">
+              <span>B3 rapida:</span>
+              <button type="button" class="chip-btn" data-ticker="ITUB4">ITUB4</button>
+              <button type="button" class="chip-btn" data-ticker="PETR4">PETR4</button>
+              <button type="button" class="chip-btn" data-ticker="BBSE3">BBSE3</button>
+              <button type="button" class="chip-btn" data-ticker="XPML11">XPML11</button>
+              <button type="button" class="chip-btn" data-ticker="VALE3">VALE3</button>
+            </div>
+          </div>
+
+          <!-- ABA 1: VISAO GERAL -->
+          <section id="tab-overview" class="tab-pane">
+            <div id="alerts-box"></div>
+            <div class="kpis" id="kpis"></div>
+
+            <div class="overview-grid">
+              <!-- Card Esquerdo: Resumo de Alocacao & Saude da Carteira -->
+              <div class="card" id="allocation-summary-box"></div>
+
+              <!-- Card Direito: Simulador Moderno de Aporte em R$ (sem input numerico feio) -->
+              <div class="card">
+                <div class="section-head">
+                  <div>
+                    <h2 class="card-title">Simulador de Aporte Inteligente</h2>
+                    <span class="section-hint">Distribuicao DCA apenas em ativos aprovados (COMPRAR) abaixo do peso-alvo</span>
+                  </div>
+                </div>
+
+                <div class="aporte-widget">
+                  <div class="currency-field">
+                    <span class="currency-prefix">R$</span>
+                    <input
+                      id="aporte-masked-input"
+                      class="currency-input"
+                      type="text"
+                      inputmode="numeric"
+                      value="1.000,00"
+                      aria-label="Valor do aporte em Reais"
+                      autocomplete="off"
+                    />
+                  </div>
+
+                  <div class="shortcut-row" id="aporte-shortcuts">
+                    <button type="button" class="amount-pill" data-aporte-cents="20000">R$ 200</button>
+                    <button type="button" class="amount-pill" data-aporte-cents="50000">R$ 500</button>
+                    <button type="button" class="amount-pill active" data-aporte-cents="100000">R$ 1.000</button>
+                    <button type="button" class="amount-pill" data-aporte-cents="200000">R$ 2.000</button>
+                    <button type="button" class="amount-pill" data-aporte-cents="500000">R$ 5.000</button>
+                  </div>
+
+                  <div class="aporte-filters" id="aporte-filters">
+                    <div class="aporte-filter-group">
+                      <span class="aporte-filter-label">Classe</span>
+                      <div class="aporte-type-chips" id="aporte-type-chips">
+                        <button type="button" class="chip-btn active" data-aporte-tipo="TODOS">Todos</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="ACAO">Ações</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="FII">FIIs</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="ETF">ETFs</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="BDR">BDRs</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="TESOURO_SELIC">Tesouro / Selic</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="RENDA_FIXA">Renda Fixa</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="FUNDO">Fundos</button>
+                      </div>
+                    </div>
+
+                    <div class="aporte-selects-row">
+                      <label class="aporte-select-field">
+                        <span>Qtd. opções</span>
+                        <select id="aporte-qtd-opcoes" class="field-select">
+                          <option value="3">3</option>
+                          <option value="5" selected>5</option>
+                          <option value="8">8</option>
+                          <option value="0">Todas</option>
+                        </select>
+                      </label>
+                      <label class="aporte-select-field">
+                        <span>Ordenar por</span>
+                        <select id="aporte-ordenar-por" class="field-select">
+                          <option value="SCORE" selected>Score</option>
+                          <option value="MARGEM_SEGURANCA">Margem de Segurança</option>
+                          <option value="DY">DY</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div class="aporte-toggles-row">
+                      <label class="aporte-toggle">
+                        <input type="checkbox" id="aporte-incluir-fora" checked />
+                        <span>Incluir oportunidades fora da carteira</span>
+                      </label>
+                      <label class="aporte-toggle">
+                        <input type="checkbox" id="aporte-apenas-comprar" checked />
+                        <span>Apenas selo COMPRAR</span>
+                      </label>
+                    </div>
+                  </div>
+
+                  <button id="btn-refresh" class="gold-btn" type="button" style="width: 100%;">Simular Aporte</button>
+
+                  <div id="aporte-aviso-banner" class="aporte-aviso hidden"></div>
+                  <div id="aporte-summary-meta" class="aporte-summary-meta hidden"></div>
+                  <div id="aporte-preview-list" class="aporte-preview-list"></div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- ABA 2: EXPLORADOR DE MERCADO & OPORTUNIDADES -->
+          <section id="tab-opportunities" class="tab-pane hidden">
+            <div class="section-head">
+              <div class="live-title-group">
+                <h2>Explorador de Mercado &amp; Oportunidades</h2>
+                <span class="live-pill" id="live-clock-pill">● Carregando catálogo B3...</span>
+              </div>
+              <div class="top-actions">
+                <button id="btn-sync-market" type="button" class="ghost-btn" title="Sincronizar catálogo completo de mercado e taxas macro">
+                  ↻ Atualizar Mercado B3
+                </button>
+              </div>
+            </div>
+
+            <!-- Barra Completa de Filtros do Catálogo -->
+            <div class="card opp-filter-bar" id="opp-filter-bar">
+              <div class="opp-filter-top">
+                <div class="opp-search-wrap">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7c8794" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input
+                    id="opp-search-input"
+                    type="text"
+                    placeholder="Buscar por ticker ou nome (ex: ITUB4, HGLG11, Tesouro Selic, IVVB11)..."
+                    autocomplete="off"
+                  />
+                  <button type="button" id="opp-search-clear" class="opp-clear-btn hidden" title="Limpar busca">✕</button>
+                </div>
+
+                <div class="opp-selects-group">
+                  <label class="opp-inline-field">
+                    <span>Setor</span>
+                    <select id="opp-sector-select" class="field-select">
+                      <option value="">Todos os setores</option>
+                    </select>
+                  </label>
+
+                  <label class="opp-inline-field">
+                    <span>Ordenar por</span>
+                    <select id="opp-sort-select" class="field-select">
+                      <option value="SCORE" selected>Nota / Score</option>
+                      <option value="DY">Dividend Yield</option>
+                      <option value="MARGEM_SEGURANCA">Margem de Segurança</option>
+                      <option value="PVP">P/VP</option>
+                      <option value="PL">P/L</option>
+                      <option value="LIQUIDEZ">Liquidez</option>
+                      <option value="RENTABILIDADE">Rentabilidade</option>
+                    </select>
+                  </label>
+
+                  <label class="opp-inline-field">
+                    <span>Por página</span>
+                    <select id="opp-limit-select" class="field-select">
+                      <option value="20" selected>20</option>
+                      <option value="50">50</option>
+                      <option value="100">100</option>
+                      <option value="0">Todos</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div class="opp-chips-row">
+                <span class="opp-filter-label">Classe:</span>
+                <div class="opp-chips-group" id="opp-class-chips">
+                  <button type="button" class="chip-btn active" data-opp-class="TODOS">Todos <span class="chip-count" data-class-count="TODOS">0</span></button>
+                  <button type="button" class="chip-btn" data-opp-class="ACAO">Ações <span class="chip-count" data-class-count="ACAO">0</span></button>
+                  <button type="button" class="chip-btn" data-opp-class="FII">FIIs <span class="chip-count" data-class-count="FII">0</span></button>
+                  <button type="button" class="chip-btn" data-opp-class="ETF">ETFs <span class="chip-count" data-class-count="ETF">0</span></button>
+                  <button type="button" class="chip-btn" data-opp-class="BDR">BDRs <span class="chip-count" data-class-count="BDR">0</span></button>
+                  <button type="button" class="chip-btn" data-opp-class="TESOURO_SELIC">Tesouro / Selic <span class="chip-count" data-class-count="TESOURO_SELIC">0</span></button>
+                  <button type="button" class="chip-btn" data-opp-class="RENDA_FIXA">Renda Fixa <span class="chip-count" data-class-count="RENDA_FIXA">0</span></button>
+                  <button type="button" class="chip-btn" data-opp-class="FUNDO">Fundos <span class="chip-count" data-class-count="FUNDO">0</span></button>
+                </div>
+              </div>
+
+              <div class="opp-chips-row">
+                <span class="opp-filter-label">Veredito:</span>
+                <div class="opp-chips-group" id="opp-verdict-chips">
+                  <button type="button" class="chip-btn active" data-opp-verdict="TODOS">Todos <span class="chip-count" data-verdict-count="TODOS">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-COMPRAR" data-opp-verdict="COMPRAR">COMPRAR <span class="chip-count" data-verdict-count="COMPRAR">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-AGUARDAR" data-opp-verdict="AGUARDAR">AGUARDAR <span class="chip-count" data-verdict-count="AGUARDAR">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-CARO" data-opp-verdict="CARO">CARO <span class="chip-count" data-verdict-count="CARO">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-EVITAR" data-opp-verdict="EVITAR">EVITAR <span class="chip-count" data-verdict-count="EVITAR">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-INCONCLUSIVO" data-opp-verdict="INCONCLUSIVO">INCONCLUSIVO <span class="chip-count" data-verdict-count="INCONCLUSIVO">0</span></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="opp-results-meta" id="opp-results-meta">
+              <span id="opp-results-summary">Carregando ativos do catálogo...</span>
+              <span id="opp-macro-summary" class="tabular"></span>
+            </div>
+
+            <div class="table-wrap" id="opp-table-wrap">
+              <table class="opp-table">
+                <thead>
+                  <tr>
+                    <th>Ativo</th>
+                    <th>Classe</th>
+                    <th>Setor</th>
+                    <th class="num">Preço / Taxa</th>
+                    <th class="num">DY (12m)</th>
+                    <th class="num">Teto Tese</th>
+                    <th class="num">Margem</th>
+                    <th class="num">Score</th>
+                    <th>Veredito</th>
+                  </tr>
+                </thead>
+                <tbody id="opportunities-body"></tbody>
+              </table>
+            </div>
+
+            <div class="opp-pagination hidden" id="opp-pagination">
+              <button type="button" class="ghost-btn" id="opp-prev-page">← Anterior</button>
+              <span class="opp-page-info tabular" id="opp-page-info">Página 1 de 1</span>
+              <button type="button" class="ghost-btn" id="opp-next-page">Próxima →</button>
+            </div>
+          </section>
+
+          <!-- ABA 3: MINHA CARTEIRA -->
+          <section id="tab-portfolio" class="tab-pane hidden">
+            <div class="section-head">
+              <div>
+                <h2>Carteira Consolidada &amp; Aporte Inteligente</h2>
+                <span class="section-hint" id="portfolio-aporte-hint">Rateio calculado para aporte de R$ 1.000,00</span>
+              </div>
+              <div class="top-actions">
+                <label class="ghost-btn file-label" title="Extrair indicadores fundamentalistas de relatorio PDF">
+                  Ler Relatorio PDF
+                  <input id="pdf-file" type="file" accept=".pdf,application/pdf" class="hidden" />
+                </label>
+                <button type="button" class="primary-btn" data-open-add-modal="quick">+ Adicionar / Importar</button>
+              </div>
+            </div>
+
+            <div class="filter-toolbar">
+              <div class="filter-pills" id="portfolio-filters">
+                <button type="button" class="chip-btn active" data-port-filter="ALL">Todos</button>
+                <button type="button" class="chip-btn" data-port-filter="ACAO">Acoes</button>
+                <button type="button" class="chip-btn" data-port-filter="FII">FIIs</button>
+                <button type="button" class="chip-btn" data-port-filter="COMPRAR">Liberados p/ Aporte</button>
+              </div>
+            </div>
+
+            <div id="portfolio-empty-state" class="card empty-state hidden">
+              <h3>Sua carteira ainda nao possui ativos cadastrados</h3>
+              <p>Adicione seus investimentos em 1 passo digitando apenas o ticker (ex: PETR4, MXRF11) ou arraste seu extrato CSV/Excel da B3.</p>
+              <button type="button" class="primary-btn" data-open-add-modal="quick">+ Cadastrar Meu Primeiro Ativo</button>
+            </div>
+
+            <div class="table-wrap" id="portfolio-table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Ativo</th>
+                    <th>Classe</th>
+                    <th class="num">Qtd</th>
+                    <th class="num">PM (RFB)</th>
+                    <th class="num">Atual</th>
+                    <th class="num">Teto Tese</th>
+                    <th class="num">Margem / Spread</th>
+                    <th class="num">Nota</th>
+                    <th>Veredito</th>
+                    <th class="num">Aporte Sugerido</th>
+                  </tr>
+                </thead>
+                <tbody id="portfolio-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <!-- ABA 4: AUDITORIA / DADOS SQLITE -->
+          <section id="tab-audit" class="tab-pane hidden">
+            <div class="section-head">
+              <div>
+                <h2>Auditoria Fiscal &amp; Dados SQLite</h2>
+                <span class="section-hint">Consolidacao direta da tabela de lancamentos vinculada exclusivamente ao seu usuario</span>
+              </div>
+              <div class="top-actions">
+                <button type="button" class="ghost-btn" data-open-add-modal="import">Importar Planilha CSV / Excel</button>
+              </div>
+            </div>
+
+            <div class="table-wrap">
               <table>
                 <thead>
                   <tr>
@@ -166,74 +531,202 @@
                     <th>Classe</th>
                     <th class="num">Lancamentos</th>
                     <th class="num">Total Comprado</th>
-                    <th class="num">Proventos</th>
-                    <th class="num">Taxas</th>
+                    <th class="num">Proventos Recebidos</th>
+                    <th class="num">Taxas / Custos</th>
                   </tr>
                 </thead>
                 <tbody id="sql-body"></tbody>
               </table>
             </div>
-          </details>
-        </section>
+          </section>
+        </div>
+
+        <!-- VISAO DEDICADA DO ATIVO -->
+        <div id="asset-view" class="hidden">
+          <div class="back-bar">
+            <button id="btn-back-home" type="button" class="ghost-btn">← Voltar ao Painel</button>
+            <div class="top-actions">
+              <span id="asset-origin-pill" class="badge ISENTO"></span>
+              <button id="btn-add-current-asset" type="button" class="primary-btn">+ Adicionar a Carteira</button>
+            </div>
+          </div>
+          <div id="asset-detail-content"></div>
+        </div>
+
+        <div class="disclaimer">
+          Estudo tecnico e disciplina quantitativa baseada na tese CandInvest. Os calculos financeiros sao 100% deterministicos em Java; o Ze IA atua apenas como camada explicativa e extratora de documentos. Nao constitui recomendacao individual de investimento.
+        </div>
+      </main>
+
+      <!-- PAINEL LATERAL ACOPLADO: ZE IA -->
+      <aside class="ai-sidebar" aria-label="Assistente Ze IA">
+        <div class="ai-header">
+          <div class="ai-identity">
+            <div class="ze-avatar" title="Ze IA — Copiloto Quantitativo">ZE</div>
+            <div>
+              <div class="ai-title">Ze IA</div>
+              <div class="ai-subtitle">Analista Quantitativo B3</div>
+            </div>
+          </div>
+          <div class="ai-header-badges">
+            <span class="ai-context-pill" id="ai-context-badge">Foco: Carteira</span>
+            <button type="button" class="ai-mode-btn" id="btn-toggle-ai-cfg" title="Configurar chave Gemini ou trocar modelo">
+              ⚙ Gemini
+            </button>
+          </div>
+        </div>
+
+        <div id="ai-config-drawer" class="ai-config-drawer hidden">
+          <div class="ai-config-help">
+            Conecte uma chave gratuita para ativar o <strong>gemini-helium</strong> no Ze IA (conversa aberta + leitura automatica de PDF):
+            <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="ai-studio-link">Gerar chave gratis no AI Studio ↗</a>
+          </div>
+          <form id="ai-config-form" class="ai-config-form">
+            <input id="ai-key-input" type="password" placeholder="Cole aqui sua GEMINI_API_KEY..." autocomplete="off" />
+            <div class="ai-config-row">
+              <select id="ai-model-select">
+                <option value="gemini-helium">gemini-helium (1M · Padrao)</option>
+                <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Rapido)</option>
+              </select>
+              <button type="submit" class="primary-btn">Salvar</button>
+              <button type="button" id="btn-clear-ai-key" class="ghost-btn">Local</button>
+            </div>
+          </form>
+        </div>
+
+        <div class="ai-messages" id="ai-messages"></div>
+
+        <div class="ai-prompts-bar">
+          <button type="button" class="chip-btn" data-ai-prompt="Quais opcoes boas para comprar hoje?">Opcoes hoje</button>
+          <button type="button" class="chip-btn" data-ai-prompt="E se a NTN-B cair para 6,5% e eu aportar R$ 1.500?">Simular NTN-B 6,5%</button>
+          <button type="button" class="chip-btn" data-ai-prompt="Como esta a diversificacao HHI da minha carteira?">Diversificacao</button>
+        </div>
+
+        <form class="ai-form" id="ai-form">
+          <input id="ai-input" type="text" placeholder="Pergunte ao Ze IA ou simule um cenario..." autocomplete="off" />
+          <button class="gold-btn" type="submit">Enviar</button>
+        </form>
+      </aside>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODAL: ADICIONAR / IMPORTAR ATIVOS (1 PASSO + DRAG & DROP CSV/EXCEL)
+       ===================================================================== -->
+  <div id="assets-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-assets-title">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-assets-title">Adicionar ou Importar Investimentos</h2>
+          <span class="section-hint">Atualize sua carteira em segundos com busca automatica de indicadores na B3</span>
+        </div>
+        <button type="button" id="btn-close-assets-modal" class="modal-close-btn" aria-label="Fechar">✕</button>
       </div>
 
-      <!-- VISAO 2: TELA DEDICADA DO ATIVO -->
-      <div id="asset-view" class="hidden">
-        <div class="back-bar">
-          <button id="btn-back-home" type="button" class="ghost-btn">← Voltar para Carteira</button>
-          <span id="asset-origin-pill" class="badge ISENTO"></span>
-        </div>
-        <div id="asset-detail-content"></div>
+      <div class="modal-tabs">
+        <button type="button" class="modal-tab-btn active" data-modal-tab="quick">1. Cadastro Rapido (1 Passo)</button>
+        <button type="button" class="modal-tab-btn" data-modal-tab="import">2. Importar Planilha (CSV / Excel)</button>
       </div>
 
-      <div class="disclaimer">
-        Estudo tecnico e disciplina quantitativa baseada na tese pessoal Candivest. Os calculos financeiros sao 100% deterministicos em Java; a IA atua apenas como camada explicativa e extratora de documentos. Nao constitui recomendacao individual de investimento.
-      </div>
-    </main>
+      <div id="modal-feedback" class="auth-feedback hidden" style="margin-bottom: 14px;"></div>
 
-    <!-- ABA LATERAL ACOPLADA: CANDIVEST IA (sempre presente na Home e na Tela do Ativo) -->
-    <aside class="ai-sidebar" aria-label="Copiloto Candivest IA">
-      <div class="ai-header">
-        <div class="ai-title">
-          <span class="sparkle-icon">✦</span> Candivest IA
+      <!-- MODO 1: CADASTRO RAPIDO EM 1 PASSO -->
+      <div id="modal-pane-quick">
+        <div class="helper-banner">
+          Informe apenas o <strong>Ticker</strong>, a <strong>Quantidade</strong> e o seu <strong>Preco Medio</strong>. O CandInvest busca automaticamente cotacao atual, Dividend Yield, setor e regras da tese.
         </div>
-        <div class="ai-header-badges">
-          <span class="ai-context-pill" id="ai-context-badge">Foco: Carteira</span>
-          <button type="button" class="ai-mode-btn" id="btn-toggle-ai-cfg" title="Configurar chave Gemini ou trocar modelo">
-            ⚙ Ativar Gemini
-          </button>
-        </div>
-      </div>
 
-      <div id="ai-config-drawer" class="ai-config-drawer hidden">
-        <div class="ai-config-help">
-          Conecte uma chave gratuita para ativar o <strong>gemini-helium</strong> (conversa aberta + extracao automatica de PDF):
-          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener" class="ai-studio-link">Gerar chave gratis no AI Studio ↗</a>
-        </div>
-        <form id="ai-config-form" class="ai-config-form">
-          <input id="ai-key-input" type="password" placeholder="Cole aqui sua GEMINI_API_KEY..." autocomplete="off" />
-          <div class="ai-config-row">
-            <select id="ai-model-select">
-              <option value="gemini-helium">gemini-helium (1M · Padrao)</option>
-              <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite (Rapido)</option>
-            </select>
-            <button type="submit" class="search-btn">Salvar</button>
-            <button type="button" id="btn-clear-ai-key" class="ghost-btn">Local</button>
+        <form id="quick-add-form">
+          <div class="quick-add-grid">
+            <div class="field-group">
+              <label for="qa-ticker">Ticker B3</label>
+              <input id="qa-ticker" class="field-input" type="text" placeholder="Ex: PETR4, MXRF11" maxlength="8" autocomplete="off" required />
+            </div>
+            <div class="field-group">
+              <label for="qa-quantity">Quantidade</label>
+              <input id="qa-quantity" class="field-input tabular" type="text" inputmode="decimal" placeholder="Ex: 100" autocomplete="off" required />
+            </div>
+            <div class="field-group">
+              <label for="qa-avg-price">Preco Medio (R$)</label>
+              <div class="currency-field" style="padding: 3px 10px;">
+                <span class="currency-prefix" style="font-size: 0.82rem;">R$</span>
+                <input id="qa-avg-price" class="currency-input" style="font-size: 0.96rem;" type="text" inputmode="numeric" value="0,00" autocomplete="off" required />
+              </div>
+            </div>
+          </div>
+
+          <div class="quick-tickers" style="margin-top: 10px;">
+            <span>Preencher exemplo:</span>
+            <button type="button" class="chip-btn" data-qa-fill="PETR4">PETR4</button>
+            <button type="button" class="chip-btn" data-qa-fill="MXRF11">MXRF11</button>
+            <button type="button" class="chip-btn" data-qa-fill="ITUB4">ITUB4</button>
+            <button type="button" class="chip-btn" data-qa-fill="HGLG11">HGLG11</button>
+            <button type="button" class="chip-btn" data-qa-fill="BBAS3">BBAS3</button>
+          </div>
+
+          <div class="mode-radio-row">
+            <label>
+              <input type="radio" name="qaMode" value="add" checked />
+              Somar nova compra ao ativo (recalcula PM pela regra RFB)
+            </label>
+            <label>
+              <input type="radio" name="qaMode" value="replace" />
+              Definir/substituir posicao consolidada deste ativo
+            </label>
+          </div>
+
+          <div class="modal-footer-actions">
+            <button type="button" class="ghost-btn" data-close-modal>Cancelar</button>
+            <button type="submit" id="btn-qa-submit" class="primary-btn">Salvar Ativo na Carteira</button>
           </div>
         </form>
       </div>
 
-      <div class="ai-messages" id="ai-messages">
-        <div class="msg msg-ai">
-          Fala! Pode conversar comigo naturalmente: pedir opcoes de compra, mandar <strong>"me da outras opcoes"</strong>, comparar papeis ou simular cenarios (ex: "E se a NTN-B cair para 6,5% e eu aportar R$ 1.500?"). Todos os calculos rodam direto no motor Java da sua tese.
+      <!-- MODO 2: IMPORTACAO SIMPLIFICADA (DRAG & DROP CSV / EXCEL) -->
+      <div id="modal-pane-import" class="hidden">
+        <div id="import-drop-stage">
+          <div id="import-dropzone" class="dropzone">
+            <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="#d4af6a" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <div class="dropzone-title">Arraste seu arquivo CSV ou Excel (.xlsx / .xls) aqui</div>
+            <p class="dropzone-sub">
+              Compativel com Extrato da B3 (Area do Investidor — Negociacao ou Movimentacao), notas de corretora ou planilhas simples (Ativo, Quantidade e Preco).
+            </p>
+            <div style="margin-top: 14px;">
+              <span class="gold-btn">Selecionar Arquivo do Computador</span>
+            </div>
+            <input id="smart-import-file" type="file" accept=".csv,.xlsx,.xls,.tsv,.txt" class="hidden" />
+          </div>
+        </div>
+
+        <div id="import-preview-stage" class="hidden">
+          <div id="import-preview-meta" class="preview-meta-box"></div>
+          <div class="table-wrap preview-scroll">
+            <table>
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Ativo</th>
+                  <th>Classe</th>
+                  <th>Operacao</th>
+                  <th class="num">Qtd</th>
+                  <th class="num">Preco Unit.</th>
+                  <th class="num">Taxas</th>
+                </tr>
+              </thead>
+              <tbody id="import-preview-body"></tbody>
+            </table>
+          </div>
+          <div class="modal-footer-actions">
+            <button type="button" id="btn-reset-import" class="ghost-btn">Trocar Arquivo</button>
+            <button type="button" id="btn-confirm-import" class="primary-btn">Confirmar e Importar</button>
+          </div>
         </div>
       </div>
-
-      <form class="ai-form" id="ai-form">
-        <input id="ai-input" type="text" placeholder="Pergunte ou simule qualquer cenario..." autocomplete="off" />
-        <button class="search-btn" type="submit">Enviar</button>
-      </form>
-    </aside>
+    </div>
   </div>
 
   <script src="/app.js"></script>

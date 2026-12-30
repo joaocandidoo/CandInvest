@@ -1,6 +1,7 @@
 package com.candivest.interfaces.rest;
 
 import com.candivest.application.AiCopilotService;
+import com.candivest.application.MarketCatalogService;
 import com.candivest.application.OpportunityScannerService;
 import com.candivest.application.PortfolioService;
 import com.candivest.domain.model.AiChatRequest;
@@ -8,6 +9,7 @@ import com.candivest.domain.model.AiChatResponse;
 import com.candivest.domain.model.AiExplainResponse;
 import com.candivest.domain.model.OpportunitiesNowResponse;
 import com.candivest.domain.model.PortfolioSummary;
+import com.candivest.infrastructure.csv.B3CsvImporter;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -28,15 +30,18 @@ public class PortfolioController {
 
     private final PortfolioService portfolioService;
     private final OpportunityScannerService opportunityScannerService;
+    private final MarketCatalogService marketCatalogService;
     private final AiCopilotService aiCopilotService;
 
     public PortfolioController(
             PortfolioService portfolioService,
             OpportunityScannerService opportunityScannerService,
+            MarketCatalogService marketCatalogService,
             AiCopilotService aiCopilotService
     ) {
         this.portfolioService = portfolioService;
         this.opportunityScannerService = opportunityScannerService;
+        this.marketCatalogService = marketCatalogService;
         this.aiCopilotService = aiCopilotService;
     }
 
@@ -47,9 +52,50 @@ public class PortfolioController {
         return portfolioService.getConsolidatedPortfolio(aporte);
     }
 
+    @GetMapping("/aporte/sugestao")
+    public ResponseEntity<?> sugerirAporte(
+            @RequestParam BigDecimal valor,
+            @RequestParam(required = false) List<String> tiposAtivo,
+            @RequestParam(required = false) Integer qtdOpcoes,
+            @RequestParam(required = false) String ordenarPor,
+            @RequestParam(required = false, defaultValue = "true") boolean apenasComprar,
+            @RequestParam(required = false, defaultValue = "true") boolean incluirForaDaCarteira
+    ) {
+        try {
+            return ResponseEntity.ok(opportunityScannerService.sugerirAporte(
+                    valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
+        }
+    }
+
     @GetMapping("/opportunities/now")
     public OpportunitiesNowResponse getOpportunitiesNow() {
         return opportunityScannerService.scanNow();
+    }
+
+    @GetMapping("/oportunidades")
+    public ResponseEntity<?> getOportunidades(
+            @RequestParam(required = false) List<String> tiposAtivo,
+            @RequestParam(required = false) List<String> vereditos,
+            @RequestParam(required = false) String setor,
+            @RequestParam(required = false) String busca,
+            @RequestParam(required = false, defaultValue = "SCORE") String ordenarPor,
+            @RequestParam(required = false, defaultValue = "25") Integer limite,
+            @RequestParam(required = false, defaultValue = "1") Integer pagina
+    ) {
+        try {
+            return ResponseEntity.ok(marketCatalogService.searchOpportunities(
+                    tiposAtivo, vereditos, setor, busca, ordenarPor, limite, pagina
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/mercado/sincronizar")
+    public ResponseEntity<MarketCatalogService.SyncResult> sincronizarMercado() {
+        return ResponseEntity.ok(marketCatalogService.syncFullCatalog());
     }
 
     @GetMapping("/assets/{ticker}")
@@ -60,6 +106,80 @@ public class PortfolioController {
                         "status", "NAO_ENCONTRADO",
                         "message", "Ticker '" + ticker.toUpperCase() + "' nao foi localizado na B3. Confira o codigo (ex: PETR4, ITUB4, XPML11)."
                 )));
+    }
+
+    @PostMapping("/portfolio/quick-add")
+    public ResponseEntity<?> quickAddAsset(@RequestBody PortfolioService.QuickAddRequest request) {
+        try {
+            PortfolioService.QuickAddResult result = portfolioService.quickAddAsset(request);
+            return ResponseEntity.ok(result);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "ERRO",
+                    "message", e.getMessage()
+            ));
+        }
+    }
+
+    @PostMapping("/portfolio/import-preview")
+    public ResponseEntity<?> previewImport(@RequestParam("file") MultipartFile file) {
+        try {
+            if (file == null || file.isEmpty()) {
+                return ResponseEntity.badRequest().body(Map.of(
+                        "status", "ERRO",
+                        "message", "Selecione um arquivo CSV ou Excel (.xlsx / .xls) valido."
+                ));
+            }
+            B3CsvImporter.SmartImportPreview preview = portfolioService.previewImport(
+                    file.getBytes(), file.getOriginalFilename()
+            );
+            return ResponseEntity.ok(preview);
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "ERRO",
+                    "message", e.getMessage()
+            ));
+        }
+    }
+
+    @PostMapping("/portfolio/import-confirm")
+    public ResponseEntity<Map<String, Object>> confirmImport(
+            @RequestBody PortfolioService.ConfirmImportRequest request
+    ) {
+        try {
+            int inserted = portfolioService.confirmImport(request);
+            return ResponseEntity.ok(Map.of(
+                    "status", "OK",
+                    "insertedRows", inserted,
+                    "message", inserted > 0
+                            ? inserted + " novos lancamentos importados na sua carteira."
+                            : "Nenhum lancamento novo (registros duplicados foram ignorados)."
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "ERRO",
+                    "message", e.getMessage()
+            ));
+        }
+    }
+
+    @PostMapping("/portfolio/import-csv")
+    public ResponseEntity<Map<String, Object>> importCsv(@RequestParam("file") MultipartFile file) {
+        try {
+            int inserted = portfolioService.importCsv(file.getInputStream(), file.getOriginalFilename());
+            return ResponseEntity.ok(Map.of(
+                    "status", "OK",
+                    "insertedRows", inserted,
+                    "message", inserted > 0
+                            ? inserted + " novos lancamentos importados no SQLite."
+                            : "Nenhum lancamento novo (registros duplicados foram ignorados)."
+            ));
+        } catch (Exception e) {
+            return ResponseEntity.badRequest().body(Map.of(
+                    "status", "ERRO",
+                    "message", e.getMessage()
+            ));
+        }
     }
 
     @GetMapping("/portfolio/ai-status")
@@ -80,25 +200,6 @@ public class PortfolioController {
     @PostMapping("/portfolio/ai-chat")
     public AiChatResponse chatPortfolio(@RequestBody AiChatRequest request) {
         return aiCopilotService.chat(request);
-    }
-
-    @PostMapping("/portfolio/import-csv")
-    public ResponseEntity<Map<String, Object>> importCsv(@RequestParam("file") MultipartFile file) {
-        try {
-            int inserted = portfolioService.importCsv(file.getInputStream(), file.getOriginalFilename());
-            return ResponseEntity.ok(Map.of(
-                    "status", "OK",
-                    "insertedRows", inserted,
-                    "message", inserted > 0
-                            ? inserted + " novos lancamentos importados no SQLite."
-                            : "Nenhum lancamento novo (registros duplicados foram ignorados)."
-            ));
-        } catch (Exception e) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "status", "ERRO",
-                    "message", e.getMessage()
-            ));
-        }
     }
 
     @GetMapping("/portfolio/sql-insights")

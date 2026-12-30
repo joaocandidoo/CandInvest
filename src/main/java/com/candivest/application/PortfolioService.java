@@ -4,6 +4,8 @@ import com.candivest.domain.config.ThesisConfig;
 import com.candivest.domain.model.AssetDetailResponse;
 import com.candivest.domain.model.AssetFundamentals;
 import com.candivest.domain.model.AssetReport;
+import com.candivest.domain.model.AssetType;
+import com.candivest.domain.model.OperationType;
 import com.candivest.domain.model.PortfolioPosition;
 import com.candivest.domain.model.PortfolioSummary;
 import com.candivest.domain.model.ThesisEvaluation;
@@ -14,9 +16,12 @@ import com.candivest.domain.service.ThesisEngine;
 import com.candivest.infrastructure.csv.B3CsvImporter;
 import com.candivest.infrastructure.market.B3MarketDataClient;
 import com.candivest.infrastructure.market.MarketDataProvider;
+import com.candivest.infrastructure.persistence.DatabaseMigrationService;
 import com.candivest.infrastructure.persistence.FundamentalRepository;
+import com.candivest.infrastructure.persistence.MarketCatalogRepository;
 import com.candivest.infrastructure.persistence.RedFlagRepository;
 import com.candivest.infrastructure.persistence.TradeRepository;
+import com.candivest.infrastructure.security.UserContextHolder;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
@@ -27,19 +32,24 @@ import org.springframework.stereotype.Service;
 import java.io.InputStream;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 @Service
 public class PortfolioService {
 
+    private final DatabaseMigrationService migrationService;
     private final TradeRepository tradeRepository;
     private final FundamentalRepository fundamentalRepository;
+    private final MarketCatalogRepository marketCatalogRepository;
     private final RedFlagRepository redFlagRepository;
     private final B3CsvImporter csvImporter;
     private final PositionCalculator positionCalculator;
@@ -52,8 +62,10 @@ public class PortfolioService {
     private final Resource seedFundamentals;
 
     public PortfolioService(
+            DatabaseMigrationService migrationService,
             TradeRepository tradeRepository,
             FundamentalRepository fundamentalRepository,
+            MarketCatalogRepository marketCatalogRepository,
             RedFlagRepository redFlagRepository,
             B3CsvImporter csvImporter,
             PositionCalculator positionCalculator,
@@ -65,8 +77,10 @@ public class PortfolioService {
             @Value("${candivest.seed.csv-resource}") Resource seedCsv,
             @Value("${candivest.seed.fundamentals-resource}") Resource seedFundamentals
     ) {
+        this.migrationService = migrationService;
         this.tradeRepository = tradeRepository;
         this.fundamentalRepository = fundamentalRepository;
+        this.marketCatalogRepository = marketCatalogRepository;
         this.redFlagRepository = redFlagRepository;
         this.csvImporter = csvImporter;
         this.positionCalculator = positionCalculator;
@@ -79,18 +93,47 @@ public class PortfolioService {
         this.seedFundamentals = seedFundamentals;
     }
 
+    public record QuickAddRequest(
+            String ticker,
+            BigDecimal quantity,
+            BigDecimal averagePrice,
+            boolean replacePosition
+    ) {}
+
+    public record QuickAddResult(
+            String ticker,
+            String name,
+            AssetType assetType,
+            String sector,
+            BigDecimal quantity,
+            BigDecimal averagePrice,
+            BigDecimal currentPrice,
+            String quoteProvider,
+            BigDecimal dividendYield12mPct,
+            String verdict,
+            int candivestScore,
+            String message
+    ) {}
+
+    public record ConfirmImportRequest(
+            String sourceName,
+            List<TradeRecord> items
+    ) {}
+
     @PostConstruct
     void seedOnFirstBoot() {
         try {
+            migrationService.ensureInitialized();
             if (fundamentalRepository.count() == 0 && seedFundamentals.exists()) {
                 try (InputStream in = seedFundamentals.getInputStream()) {
                     List<AssetFundamentals> items = objectMapper.readValue(in, new TypeReference<>() {});
                     fundamentalRepository.upsertAll(items);
                 }
             }
-            if (tradeRepository.count() == 0 && seedCsv.exists()) {
+            if (tradeRepository.countAll() == 0 && seedCsv.exists()) {
+                long defaultUserId = migrationService.resolveDefaultUserId();
                 try (InputStream in = seedCsv.getInputStream()) {
-                    tradeRepository.saveAllIgnoreDuplicates(csvImporter.parse(in, "SEED_B3_CSV"));
+                    tradeRepository.saveAllIgnoreDuplicates(defaultUserId, csvImporter.parse(in, "SEED_B3_CSV"));
                 }
             }
         } catch (Exception e) {
@@ -98,16 +141,215 @@ public class PortfolioService {
         }
     }
 
+    private long currentUserId() {
+        return UserContextHolder.getUserIdOrDefault(1L);
+    }
+
+    public QuickAddResult quickAddAsset(QuickAddRequest request) {
+        String ticker = B3MarketDataClient.normalizeTicker(request.ticker());
+        if (ticker.isBlank() || !ticker.matches("^[A-Z]{4}\\d{1,2}$")) {
+            throw new IllegalArgumentException("Informe um codigo B3 valido (ex: PETR4, ITUB4, MXRF11).");
+        }
+        if (request.quantity() == null || request.quantity().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("A quantidade deve ser maior que zero.");
+        }
+        if (request.averagePrice() == null || request.averagePrice().compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Informe o preco medio pago por acao/cota.");
+        }
+
+        BigDecimal qty = request.quantity().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal avgPrice = request.averagePrice().setScale(2, RoundingMode.HALF_UP);
+
+        AssetFundamentals fund = ensureFundamentalsForTicker(ticker, avgPrice);
+        TradeRecord trade = new TradeRecord(
+                LocalDate.now(),
+                ticker,
+                fund.assetType(),
+                OperationType.COMPRA,
+                qty,
+                avgPrice,
+                BigDecimal.ZERO,
+                "CADASTRO_RAPIDO"
+        );
+
+        long userId = currentUserId();
+        if (request.replacePosition()) {
+            tradeRepository.replaceTickerPosition(userId, trade);
+        } else {
+            int inserted = tradeRepository.saveAllIgnoreDuplicates(userId, List.of(trade));
+            if (inserted == 0) {
+                // Caso ja exista compra identica hoje, atualiza a posicao consolidada com a soma das quantidades.
+                Optional<PortfolioPosition> existingPos = positionCalculator
+                        .consolidate(tradeRepository.findAllOrderedByUser(userId))
+                        .stream()
+                        .filter(p -> p.ticker().equals(ticker))
+                        .findFirst();
+                if (existingPos.isPresent()) {
+                    PortfolioPosition p = existingPos.get();
+                    BigDecimal newQty = p.quantity().add(qty);
+                    BigDecimal newTotal = p.totalInvested().add(qty.multiply(avgPrice));
+                    BigDecimal newAvg = newTotal.divide(newQty, 2, RoundingMode.HALF_UP);
+                    tradeRepository.replaceTickerPosition(userId, new TradeRecord(
+                            LocalDate.now(), ticker, fund.assetType(), OperationType.COMPRA,
+                            newQty, newAvg, BigDecimal.ZERO, "CADASTRO_RAPIDO"
+                    ));
+                }
+            }
+        }
+
+        AssetDetailResponse detail = getAssetDetail(ticker).orElseThrow();
+        String msg = String.format(
+                "%s adicionado a carteira! Cotacao atual R$ %s (%s) · Veredito %s (Nota %d/100).",
+                detail.ticker(),
+                detail.currentPrice().toPlainString().replace('.', ','),
+                detail.quoteProvider(),
+                detail.evaluation().verdict().name(),
+                detail.evaluation().candivestScore()
+        );
+
+        return new QuickAddResult(
+                detail.ticker(),
+                detail.name(),
+                detail.assetType(),
+                detail.sector(),
+                detail.quantity(),
+                detail.averagePrice(),
+                detail.currentPrice(),
+                detail.quoteProvider(),
+                detail.dividendYield12mPct(),
+                detail.evaluation().verdict().name(),
+                detail.evaluation().candivestScore(),
+                msg
+        );
+    }
+
+    public B3CsvImporter.SmartImportPreview previewImport(byte[] fileBytes, String filename) {
+        B3CsvImporter.SmartImportPreview preview = csvImporter.parseSmart(fileBytes, filename);
+        if (preview.items().isEmpty()) {
+            throw new IllegalArgumentException(
+                    "Nenhum lancamento valido de Acoes ou FIIs foi encontrado. Verifique se o arquivo possui colunas de Ativo/Ticker, Quantidade e Preco."
+            );
+        }
+        return preview;
+    }
+
+    public int confirmImport(ConfirmImportRequest request) {
+        if (request == null || request.items() == null || request.items().isEmpty()) {
+            throw new IllegalArgumentException("Nenhum lancamento selecionado para importacao.");
+        }
+        String source = (request.sourceName() == null || request.sourceName().isBlank())
+                ? "IMPORT_SMART"
+                : request.sourceName().trim();
+
+        Map<String, AssetFundamentals> existingMap = fundamentalRepository.findAllAsMap();
+        List<TradeRecord> normalized = new ArrayList<>();
+        Set<String> seenNewTickers = new LinkedHashSet<>();
+
+        for (TradeRecord item : request.items()) {
+            String ticker = B3MarketDataClient.normalizeTicker(item.ticker());
+            if (ticker.isBlank() || item.quantity() == null || item.quantity().compareTo(BigDecimal.ZERO) <= 0) {
+                continue;
+            }
+            BigDecimal price = item.unitPrice() == null ? BigDecimal.ZERO : item.unitPrice().max(BigDecimal.ZERO);
+            BigDecimal fees = item.fees() == null ? BigDecimal.ZERO : item.fees().max(BigDecimal.ZERO);
+
+            if (!existingMap.containsKey(ticker) && seenNewTickers.add(ticker)) {
+                ensureFundamentalsForTicker(ticker, price);
+            }
+
+            AssetFundamentals fund = fundamentalRepository.findAllAsMap().get(ticker);
+            AssetType resolvedType = item.assetType() != null
+                    ? item.assetType()
+                    : (fund != null ? fund.assetType() : B3MarketDataClient.classifyAssetType(ticker, ticker));
+
+            normalized.add(new TradeRecord(
+                    item.tradeDate() != null ? item.tradeDate() : LocalDate.now(),
+                    ticker,
+                    resolvedType,
+                    item.operationType() != null ? item.operationType() : OperationType.COMPRA,
+                    item.quantity(),
+                    price,
+                    fees,
+                    source
+            ));
+        }
+
+        return tradeRepository.saveAllIgnoreDuplicates(currentUserId(), normalized);
+    }
+
     public int importCsv(InputStream inputStream, String filename) {
         List<TradeRecord> parsed = csvImporter.parse(inputStream, filename == null ? "UPLOAD_CSV" : filename);
-        return tradeRepository.saveAllIgnoreDuplicates(parsed);
+        return confirmImport(new ConfirmImportRequest(filename == null ? "UPLOAD_CSV" : filename, parsed));
+    }
+
+    private AssetFundamentals ensureFundamentalsForTicker(String ticker, BigDecimal fallbackPrice) {
+        Map<String, AssetFundamentals> map = fundamentalRepository.findAllAsMap();
+        AssetFundamentals existing = map.get(ticker);
+        if (existing != null) {
+            return existing;
+        }
+
+        Optional<AssetFundamentals> live = marketDataProvider.fetchLiveFundamentals(ticker);
+        if (live.isPresent()) {
+            fundamentalRepository.upsertAll(List.of(live.get()));
+            return live.get();
+        }
+
+        double refPrice = fallbackPrice != null && fallbackPrice.doubleValue() > 0
+                ? fallbackPrice.doubleValue()
+                : 10.0;
+        MarketDataProvider.Quote quote = marketDataProvider.getQuote(ticker, refPrice);
+        double resolvedPrice = quote.price().doubleValue() > 0 ? quote.price().doubleValue() : refPrice;
+
+        AssetType type = B3MarketDataClient.classifyAssetType(ticker, ticker);
+        boolean isFinancial = B3MarketDataClient.detectFinancialSector(ticker, ticker);
+        boolean isCyclical = B3MarketDataClient.detectCyclical(ticker, ticker);
+        String sector = B3MarketDataClient.inferSectorLabel(type, isFinancial, isCyclical);
+
+        AssetFundamentals offlineCreated = new AssetFundamentals(
+                ticker,
+                ticker,
+                type,
+                sector,
+                isFinancial,
+                isCyclical,
+                true,
+                resolvedPrice,
+                type.isFii() ? 0.0 : 0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                false,
+                false,
+                false,
+                false,
+                0,
+                0.0,
+                5_000_000.0,
+                0.0,
+                0.10,
+                0.12,
+                "Ativo cadastrado automaticamente na carteira. Conecte mercado ao vivo ou envie PDF para enriquecer multiplos.",
+                "Dados fundamentalistas completos aguardam sincronizacao com B3 ou relatorio gerencial.",
+                "Cadastro Rapido B3",
+                LocalDate.now().toString(),
+                Set.of(AssetFundamentals.LPA, AssetFundamentals.VPA, AssetFundamentals.ROE, AssetFundamentals.PAYOUT,
+                        AssetFundamentals.DIV_LIQ_EBITDA, AssetFundamentals.DIVIDENDOS)
+        );
+        fundamentalRepository.upsertAll(List.of(offlineCreated));
+        return offlineCreated;
     }
 
     public List<Map<String, Object>> getSqlAuditInsights() {
-        return tradeRepository.queryAuditByTicker();
+        return tradeRepository.queryAuditByTicker(currentUserId());
     }
 
-    // Avalia qualquer ativo da B3 (da carteira ou pesquisado na barra) aplicando o mesmo ThesisEngine e trazendo graficos.
+    // Avalia qualquer ativo da B3 (da carteira do usuario logado ou pesquisado na barra) aplicando o mesmo ThesisEngine e trazendo graficos.
     public Optional<AssetDetailResponse> getAssetDetail(String rawTicker) {
         String ticker = B3MarketDataClient.normalizeTicker(rawTicker);
         if (ticker.isBlank()) {
@@ -115,7 +357,7 @@ public class PortfolioService {
         }
 
         Map<String, PortfolioPosition> positionsByTicker = positionCalculator
-                .consolidate(tradeRepository.findAllOrdered())
+                .consolidate(tradeRepository.findAllOrderedByUser(currentUserId()))
                 .stream()
                 .collect(Collectors.toMap(PortfolioPosition::ticker, Function.identity()));
 
@@ -123,12 +365,33 @@ public class PortfolioService {
         PortfolioPosition pos = positionsByTicker.get(ticker);
         AssetFundamentals fund = localFundamentals.get(ticker);
 
+        if (fund != null && !fund.applicableMissing().isEmpty()) {
+            Optional<AssetFundamentals> refreshed = marketDataProvider.fetchLiveFundamentals(ticker);
+            if (refreshed.isPresent()
+                    && refreshed.get().applicableMissing().size() < fund.applicableMissing().size()) {
+                fundamentalRepository.upsertAll(List.of(refreshed.get()));
+                fund = refreshed.get();
+            }
+        }
+
         if (fund == null) {
             Optional<AssetFundamentals> liveFund = marketDataProvider.fetchLiveFundamentals(ticker);
-            if (liveFund.isEmpty() && pos == null) {
-                return Optional.empty();
+            if (liveFund.isPresent()) {
+                fundamentalRepository.upsertAll(List.of(liveFund.get()));
+                fund = liveFund.get();
+            } else {
+                Optional<com.candivest.domain.model.MarketCatalogItem> catOpt = marketCatalogRepository.findByTicker(rawTicker.trim().toUpperCase());
+                if (catOpt.isEmpty()) {
+                    catOpt = marketCatalogRepository.findByTicker(ticker);
+                }
+                if (catOpt.isPresent()) {
+                    return Optional.of(buildDetailFromCatalogItem(catOpt.get(), pos));
+                }
+                if (pos == null) {
+                    return Optional.empty();
+                }
+                fund = fallbackFundamentals(pos);
             }
-            fund = liveFund.orElseGet(() -> fallbackFundamentals(pos));
         }
 
         MarketDataProvider.Quote quote = marketDataProvider.getQuote(ticker, fund.referencePrice());
@@ -165,19 +428,85 @@ public class PortfolioService {
                 currentVal,
                 yocPct,
                 scale2(dyPct),
-                scale2(fund.roe() * 100.0),
-                scale2(fund.netDebtToEbitda()),
+                fund.isMissing(AssetFundamentals.ROE) ? null : scale2(fund.roe() * 100.0),
+                fund.isMissing(AssetFundamentals.DIV_LIQ_EBITDA) ? null : scale2(fund.netDebtToEbitda()),
                 scale2(fund.dailyLiquidity()),
                 scale2(fund.vacancyRate() * 100.0),
-                scale2(fund.payoutRatio() * 100.0),
+                fund.isMissing(AssetFundamentals.PAYOUT) ? null : scale2(fund.payoutRatio() * 100.0),
                 fund.catalysts(),
                 fund.risks(),
                 fund.dataSource(),
                 evaluation,
                 redFlagRepository.findByTicker(ticker).orElse(null),
                 history.prices(),
-                history.dividends()
+                history.dividends(),
+                fund.dataSource(),
+                evaluation.cdiPct(),
+                evaluation.tetoAjustadoCdi(),
+                evaluation.motivoIndisponibilidade()
         ));
+    }
+
+    private AssetDetailResponse buildDetailFromCatalogItem(
+            com.candivest.domain.model.MarketCatalogItem item,
+            PortfolioPosition pos
+    ) {
+        boolean inPortfolio = pos != null;
+        BigDecimal qty = inPortfolio ? pos.quantity() : BigDecimal.ZERO;
+        BigDecimal avgPrice = inPortfolio ? pos.averagePrice() : BigDecimal.ZERO;
+        BigDecimal price = item.price() != null ? item.price() : BigDecimal.ZERO;
+        BigDecimal currentVal = inPortfolio ? qty.multiply(price).setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+        ThesisEvaluation eval = new ThesisEvaluation(
+                item.verdict(),
+                item.score(),
+                item.verdict() == com.candivest.domain.model.Verdict.EVITAR,
+                item.tetoBarsi6() != null ? item.tetoBarsi6() : BigDecimal.ZERO,
+                item.tetoAplicavel() != null ? item.tetoAplicavel() : BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                item.tetoAplicavel() != null ? item.tetoAplicavel() : BigDecimal.ZERO,
+                item.margemSegurancaPct() != null ? item.margemSegurancaPct() : BigDecimal.ZERO,
+                item.pvp() != null ? item.pvp() : BigDecimal.ZERO,
+                item.spreadNtnbPp() != null ? item.spreadNtnbPp() : BigDecimal.ZERO,
+                item.shortSummary(),
+                item.shortSummary(),
+                List.of(),
+                item.tetoBarsi6(),
+                item.tetoAjustadoCdi(),
+                item.cdiPct(),
+                item.verdict().name(),
+                item.camposFaltantes(),
+                item.motivoIndisponibilidade()
+        );
+        return new AssetDetailResponse(
+                item.ticker(),
+                item.name(),
+                item.assetType(),
+                item.sector(),
+                inPortfolio,
+                qty,
+                avgPrice,
+                price,
+                item.fonteDados(),
+                currentVal,
+                BigDecimal.ZERO,
+                item.dyPct() != null ? item.dyPct() : BigDecimal.ZERO,
+                item.roePct(),
+                item.divLiqEbitda(),
+                item.liquidezDiaria() != null ? item.liquidezDiaria() : BigDecimal.ZERO,
+                BigDecimal.ZERO,
+                null,
+                item.shortSummary(),
+                item.motivoIndisponibilidade() != null ? item.motivoIndisponibilidade() : "Avalie riscos da classe antes de investir.",
+                item.fonteDados(),
+                eval,
+                null,
+                List.of(),
+                List.of(),
+                item.fonteDados(),
+                item.cdiPct(),
+                item.tetoAjustadoCdi(),
+                item.motivoIndisponibilidade()
+        );
     }
 
     public PortfolioSummary getConsolidatedPortfolio(BigDecimal monthlyContribution) {
@@ -210,7 +539,9 @@ public class PortfolioService {
                 ? monthlyContribution
                 : BigDecimal.valueOf(activeConfig.macro().aporteMensalPadrao());
 
-        List<PortfolioPosition> positions = positionCalculator.consolidate(tradeRepository.findAllOrdered());
+        List<PortfolioPosition> positions = positionCalculator.consolidate(
+                tradeRepository.findAllOrderedByUser(currentUserId())
+        );
         Map<String, AssetFundamentals> fundamentalsByTicker = fundamentalRepository.findAllAsMap();
 
         BigDecimal totalInvested = BigDecimal.ZERO;
@@ -220,10 +551,18 @@ public class PortfolioService {
         List<RawAssetSnapshot> snapshots = new ArrayList<>();
 
         for (PortfolioPosition pos : positions) {
-            AssetFundamentals fund = fundamentalsByTicker.getOrDefault(
-                    pos.ticker(),
-                    fallbackFundamentals(pos)
-            );
+            AssetFundamentals fund = fundamentalsByTicker.get(pos.ticker());
+            if (fund == null || !fund.applicableMissing().isEmpty()) {
+                Optional<AssetFundamentals> refreshed = marketDataProvider.fetchLiveFundamentals(pos.ticker());
+                if (refreshed.isPresent()
+                        && (fund == null || refreshed.get().applicableMissing().size() < fund.applicableMissing().size())) {
+                    fundamentalRepository.upsertAll(List.of(refreshed.get()));
+                    fund = refreshed.get();
+                }
+            }
+            if (fund == null) {
+                fund = fallbackFundamentals(pos);
+            }
             MarketDataProvider.Quote quote = marketDataProvider.getQuote(pos.ticker(), fund.referencePrice());
             BigDecimal currentValue = pos.quantity().multiply(quote.price()).setScale(2, RoundingMode.HALF_UP);
             ThesisEvaluation evaluation = thesisEngine.evaluateWithConfig(fund, quote.price(), activeConfig);
@@ -362,7 +701,9 @@ public class PortfolioService {
                 false, false, false, false,
                 0, 0, 0, 0, 0, 0.10,
                 "Sem fundamentos cadastrados.", "Cadastre os fundamentos antes de aportar.",
-                "Sem fonte", "N/A"
+                "Sem fonte", "N/A",
+                Set.of(AssetFundamentals.LPA, AssetFundamentals.VPA, AssetFundamentals.ROE, AssetFundamentals.PAYOUT,
+                        AssetFundamentals.DIV_LIQ_EBITDA, AssetFundamentals.DIVIDENDOS)
         );
     }
 

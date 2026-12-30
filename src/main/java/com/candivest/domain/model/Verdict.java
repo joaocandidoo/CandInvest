@@ -4,5 +4,6 @@ public enum Verdict {
     COMPRAR,
     AGUARDAR,
     CARO,
-    EVITAR
+    EVITAR,
+    INCONCLUSIVO
 }

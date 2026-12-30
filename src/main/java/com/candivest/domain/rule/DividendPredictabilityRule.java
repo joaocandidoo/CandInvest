@@ -16,6 +16,11 @@ public class DividendPredictabilityRule implements ThesisRule {
 
     @Override
     public RuleResult evaluate(AssetFundamentals asset, BigDecimal currentPrice, ThesisConfig config) {
+        if (asset.isMissing(AssetFundamentals.DIVIDENDOS)
+                || (!asset.assetType().isFii() && asset.isMissing(AssetFundamentals.PAYOUT))) {
+            return Inconclusive.of("Dividendos", "Dividendos & Previsibilidade",
+                    asset.isMissing(AssetFundamentals.DIVIDENDOS) ? "dividendos 12m" : "payout", "Bazin / Tese Secao 4");
+        }
         double price = currentPrice.doubleValue();
         double effectiveDy = price > 0 && asset.avgDividendPerShare() > 0
                 ? asset.avgDividendPerShare() / price

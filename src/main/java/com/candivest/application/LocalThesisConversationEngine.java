@@ -1,15 +1,19 @@
 package com.candivest.application;
 
+import com.candivest.application.OpportunityScannerService.AporteItem;
+import com.candivest.application.OpportunityScannerService.AporteSugestaoResponse;
 import com.candivest.application.OpportunityScannerService.RadarCandidate;
 import com.candivest.domain.config.ThesisConfig;
 import com.candivest.domain.model.AiChatResponse;
 import com.candivest.domain.model.AssetDetailResponse;
 import com.candivest.domain.model.AssetReport;
 import com.candivest.domain.model.PortfolioSummary;
+import com.candivest.domain.model.TipoAtivo;
 import com.candivest.domain.model.Verdict;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -60,6 +64,7 @@ public class LocalThesisConversationEngine {
         List<String> lastTickers = new ArrayList<>();
         final Set<String> shownOptionTickers = new LinkedHashSet<>();
         String lastClassFilter = "ALL"; // ALL | ACAO | FII
+        List<String> lastTiposAtivo = List.of("TODOS");
         boolean lastOutsideOnly = false;
         Double lastSimNtnb = null;
         Double lastSimAporte = null;
@@ -95,28 +100,35 @@ public class LocalThesisConversationEngine {
             String qNorm = normalize(rawQuestion);
 
             // 1. Saudacoes e conversa inicial leve
-            if (isPureGreeting(qNorm)) {
+            if (isPureGreeting(qNorm) || qNorm.contains("quem e voce") || qNorm.contains("seu nome") || qNorm.contains("ze ia")) {
                 PortfolioSummary p = portfolioService.getConsolidatedPortfolio(null);
+                if (p.assets().isEmpty()) {
+                    String emptyGreeting = String.format(PT_BR,
+                            "Ola! Sou o **Ze IA**, seu analista quantitativo no CandInvest. Sua carteira ainda esta zerada e a NTN-B longa de referencia hoje esta em **%.2f%%**.\n\nVoce pode clicar em **Adicionar / Importar Ativos** para cadastrar seus investimentos em 1 passo ou me pedir **\"quais opcoes boas para comprar hoje?\"** para eu varrer o radar da B3 agora.",
+                            p.ntnbRealRatePct());
+                    return finalizeReply(sessionId, mem, Intent.PORTFOLIO_TOPIC, emptyGreeting, "CARTEIRA", List.of("get_portfolio_thesis_overview"), rawQuestion);
+                }
                 long buyCount = p.assets().stream().filter(a -> a.evaluation().verdict() == Verdict.COMPRAR).count();
                 String text = String.format(PT_BR,
-                        "Fala! Estou olhando sua carteira e o radar da B3 aqui. Hoje voce tem **%d ativos liberados para compra** na carteira e a NTN-B longa de referencia esta em **%.2f%%**.\n\nPode perguntar do seu jeito: pedir opcoes de acoes ou FIIs (da carteira ou de fora), comparar ativos, entender por que algum papel foi bloqueado ou simular mudancas de juros e aporte.",
+                        "Fala! Sou o **Ze IA** e estou olhando sua carteira e o radar da B3 aqui. Hoje voce tem **%d ativos liberados para compra** na carteira e a NTN-B longa de referencia esta em **%.2f%%**.\n\nPode perguntar do seu jeito: pedir opcoes de acoes ou FIIs (da carteira ou de fora), comparar ativos, entender por que algum papel foi bloqueado ou simular mudancas de juros e aporte.",
                         buyCount, p.ntnbRealRatePct());
                 return finalizeReply(sessionId, mem, Intent.PORTFOLIO_TOPIC, text, "CARTEIRA", List.of("get_portfolio_thesis_overview"), rawQuestion);
             }
 
-            // 2. Simulacao de cenario ("E se a NTN-B cair para 6,5% e eu aportar R$ 1.500?" ou follow-up "e com R$ 2.500?")
+            // 2. Simulacao de cenario ("E se a NTN-B cair para 6,5% e eu aportar R$ 1.500?" ou aporte direto "onde investir R$ 2.000?")
             Double simNtnb = extractDouble(NTNB_EXPLICIT, rawQuestion);
             if (simNtnb == null && mem.lastIntent == Intent.SIMULATION) {
                 simNtnb = extractDouble(NTNB_REGEX, rawQuestion);
             }
             Double simAporte = extractDouble(APORTE_REGEX, rawQuestion);
-            boolean hasSimTrigger = qNorm.contains("e se") || qNorm.contains("simul") || qNorm.contains("cenario")
-                    || simNtnb != null
-                    || (mem.lastIntent == Intent.SIMULATION && simAporte != null)
-                    || (simAporte != null && Math.abs(simAporte - thesisConfig.macro().aporteMensalPadrao()) > 1);
+            boolean hasNtnbSimTrigger = simNtnb != null;
+            boolean hasAporteSimTrigger = simAporte != null && (qNorm.contains("e se") || qNorm.contains("simul")
+                    || qNorm.contains("cenario") || qNorm.contains("aport") || qNorm.contains("invest")
+                    || qNorm.contains("aloc") || qNorm.contains("comprar") || mem.lastIntent == Intent.SIMULATION
+                    || Math.abs(simAporte - thesisConfig.macro().aporteMensalPadrao()) > 1);
 
-            if (hasSimTrigger && (simNtnb != null || simAporte != null)) {
-                Double effectiveNtnb = simNtnb != null ? simNtnb : mem.lastSimNtnb;
+            if (hasNtnbSimTrigger) {
+                Double effectiveNtnb = simNtnb;
                 Double effectiveAporte = simAporte != null ? simAporte : mem.lastSimAporte;
                 mem.lastSimNtnb = effectiveNtnb;
                 mem.lastSimAporte = effectiveAporte;
@@ -124,16 +136,32 @@ public class LocalThesisConversationEngine {
                 BigDecimal aporteBd = effectiveAporte != null ? BigDecimal.valueOf(effectiveAporte) : null;
                 PortfolioSummary sim = portfolioService.simulateScenario(effectiveNtnb, aporteBd, null);
 
-                String lines = sim.assets().stream()
-                        .map(a -> String.format(PT_BR, "• **%s** → **%s** (Teto R$ %.2f | Nota %d) · Aporte: **R$ %.2f**",
-                                a.ticker(), a.evaluation().verdict(), a.evaluation().applicableCeiling().doubleValue(),
-                                a.evaluation().candivestScore(), a.suggestedContribution().doubleValue()))
-                        .collect(Collectors.joining("\n"));
+                List<AssetReport> buyables = sim.assets().stream()
+                        .filter(a -> a.evaluation().verdict() == Verdict.COMPRAR && a.suggestedContribution().signum() > 0)
+                        .toList();
 
-                String answer = String.format(PT_BR,
-                        "Rodei essa simulacao no motor Java considerando **NTN-B real em %.2f%%** e **aporte de R$ %.2f**:\n\n%s\n\nSe quiser testar outro valor (ex: *\"e se a NTN-B cair para 5,8%%?\"* ou *\"e aportando R$ 2.500?\"*), e so mandar que eu recalculo na hora.",
-                        sim.ntnbRealRatePct(), sim.plannedContribution().doubleValue(), lines);
+                String answer;
+                if (buyables.isEmpty()) {
+                    answer = String.format(PT_BR,
+                            "Com **NTN-B real em %.2f%%** e **aporte de R$ %.2f**, nenhum ativo da carteira atual atingiu selo **COMPRAR** com margem de segurança.",
+                            sim.ntnbRealRatePct(), sim.plannedContribution().doubleValue());
+                } else {
+                    String lines = buyables.stream()
+                            .map(a -> String.format(PT_BR, "• **%s** — **COMPRAR** (Score %d/100 | Teto R$ %.2f) · **Aporte sugerido: R$ %.2f**",
+                                    a.ticker(), a.evaluation().candivestScore(),
+                                    a.evaluation().applicableCeiling().doubleValue(),
+                                    a.suggestedContribution().doubleValue()))
+                            .collect(Collectors.joining("\n"));
+                    answer = String.format(PT_BR,
+                            "Simulação com **NTN-B real em %.2f%%** e **aporte de R$ %.2f** (apenas ativos **COMPRAR**):\n\n%s",
+                            sim.ntnbRealRatePct(), sim.plannedContribution().doubleValue(), lines);
+                }
                 return finalizeReply(sessionId, mem, Intent.SIMULATION, answer, "SIMULACAO", List.of("simulate_thesis_scenario"), rawQuestion);
+            }
+
+            if (hasAporteSimTrigger) {
+                mem.lastSimAporte = simAporte;
+                return answerAporteRecommendation(sessionId, mem, qNorm, rawQuestion, BigDecimal.valueOf(simAporte), false);
             }
 
             // 3. Tickers explicitamente citados na frase
@@ -182,127 +210,147 @@ public class LocalThesisConversationEngine {
     }
 
     private AiChatResponse answerInitialRecommendations(String sessionId, SessionMemory mem, String qNorm, String rawQuestion) {
-        String classFilter = detectClassFilter(qNorm, "ALL");
-        boolean outsideOnly = qNorm.contains("fora da carteira") || qNorm.contains("nao tenho") || qNorm.contains("novos ativos");
-        mem.lastClassFilter = classFilter;
-        mem.lastOutsideOnly = outsideOnly;
-
-        List<RadarCandidate> radar = filterRadar(scannerService.scanFullRadar(), classFilter, outsideOnly, Set.of());
-        List<RadarCandidate> buys = radar.stream().filter(c -> c.verdict() == Verdict.COMPRAR).limit(3).toList();
-
-        List<String> chosenTickers = new ArrayList<>();
-        StringBuilder sb = new StringBuilder();
-
-        if (!buys.isEmpty()) {
-            String scopeLabel = "ACAO".equals(classFilter) ? "acoes" : ("FII".equals(classFilter) ? "FIIs" : "ativos");
-            sb.append("Olhando as cotacoes de agora sob a sua tese, estes sao os **")
-              .append(scopeLabel)
-              .append(" aprovados na janela de compra** neste momento:\n\n");
-            for (RadarCandidate c : buys) {
-                chosenTickers.add(c.ticker());
-                sb.append(formatCandidateBullet(c)).append("\n");
-            }
-
-            // Se pediu geral e so vieram FIIs em COMPRAR, ja menciona proativamente a acao mais proxima para enriquecer a conversa
-            if ("ALL".equals(classFilter) && buys.stream().allMatch(c -> c.assetType().isFii())) {
-                radar.stream()
-                        .filter(c -> !c.assetType().isFii() && c.verdict() == Verdict.AGUARDAR)
-                        .findFirst()
-                        .ifPresent(topStock -> sb.append(String.format(PT_BR,
-                                "\nJa entre as **acoes**, nenhuma abriu margem completa neste minuto — a mais bem posicionada na fila de espera e **%s** (R$ %.2f vs teto R$ %.2f, nota %d/100).\n",
-                                topStock.ticker(), topStock.livePrice().doubleValue(),
-                                topStock.applicableCeiling().doubleValue(), topStock.candivestScore())));
-            }
-        } else {
-            List<RadarCandidate> waitlist = radar.stream()
-                    .filter(c -> c.verdict() == Verdict.AGUARDAR)
-                    .limit(3)
-                    .toList();
-            String label = "ACAO".equals(classFilter) ? "acoes" : ("FII".equals(classFilter) ? "FIIs" : "ativos");
-            sb.append("Neste exato minuto nao ha **").append(label)
-              .append("** batendo todos os requisitos de **COMPRAR** ao mesmo tempo, entao a disciplina da tese pede paciencia. Os mais proximos de entrar no preco-teto no radar agora sao:\n\n");
-            for (RadarCandidate c : waitlist) {
-                chosenTickers.add(c.ticker());
-                sb.append(formatCandidateBullet(c)).append("\n");
-            }
-        }
-
-        sb.append("\nSe quiser, me peca **\"me da outras opcoes\"** (ou **\"quero so acoes\"** / **\"fora da minha carteira\"**) que eu trago novos papeis do radar B3 sem repetir esses.");
-
-        mem.shownOptionTickers.addAll(chosenTickers);
-        mem.lastTickers = chosenTickers;
-        return finalizeReply(sessionId, mem, Intent.OPTIONS, sb.toString(), "RADAR B3", List.of("explore_b3_alternatives"), rawQuestion);
+        Double extracted = extractDouble(APORTE_REGEX, rawQuestion);
+        BigDecimal valor = extracted != null ? BigDecimal.valueOf(extracted) : null;
+        return answerAporteRecommendation(sessionId, mem, qNorm, rawQuestion, valor, false);
     }
 
     private AiChatResponse answerMoreOptions(String sessionId, SessionMemory mem, String qNorm, String rawQuestion) {
-        String requestedClass = detectClassFilter(qNorm, mem.lastClassFilter);
-        boolean outsideOnly = mem.lastOutsideOnly
-                || qNorm.contains("fora da carteira")
-                || qNorm.contains("nao tenho")
-                || qNorm.contains("fora essas");
+        Double extracted = extractDouble(APORTE_REGEX, rawQuestion);
+        BigDecimal valor = extracted != null ? BigDecimal.valueOf(extracted) : null;
+        return answerAporteRecommendation(sessionId, mem, qNorm, rawQuestion, valor, true);
+    }
 
-        mem.lastClassFilter = requestedClass;
-        mem.lastOutsideOnly = outsideOnly;
+    private AiChatResponse answerAporteRecommendation(
+            String sessionId,
+            SessionMemory mem,
+            String qNorm,
+            String rawQuestion,
+            BigDecimal valorOpt,
+            boolean excludeShown
+    ) {
+        List<String> fallbackTipos = excludeShown ? mem.lastTiposAtivo : List.of("TODOS");
+        List<String> tiposAtivo = detectTiposAtivoFilter(qNorm, fallbackTipos);
+        mem.lastTiposAtivo = tiposAtivo;
 
-        List<RadarCandidate> fullRadar = scannerService.scanFullRadar();
-        // Se o usuario ainda nao tinha recebido recomendacoes antes, exclui pelo menos os 2 FIIs padrao da carteira se ele pedir "outras opcoes"
-        if (mem.shownOptionTickers.isEmpty()) {
-            fullRadar.stream()
-                    .filter(RadarCandidate::inPortfolio)
-                    .filter(c -> c.verdict() == Verdict.COMPRAR)
-                    .map(RadarCandidate::ticker)
-                    .forEach(mem.shownOptionTickers::add);
-        }
+        BigDecimal valor = (valorOpt != null && valorOpt.signum() > 0)
+                ? valorOpt.setScale(2, RoundingMode.HALF_UP)
+                : (mem.lastSimAporte != null && mem.lastSimAporte > 0
+                        ? BigDecimal.valueOf(mem.lastSimAporte).setScale(2, RoundingMode.HALF_UP)
+                        : BigDecimal.valueOf(thesisConfig.macro().aporteMensalPadrao()).setScale(2, RoundingMode.HALF_UP));
+        mem.lastSimAporte = valor.doubleValue();
 
-        List<RadarCandidate> unseen = filterRadar(fullRadar, requestedClass, outsideOnly, mem.shownOptionTickers)
-                .stream()
-                .filter(c -> c.verdict() != Verdict.EVITAR)
-                .toList();
-
+        final int defaultQtd = 5;
+        List<AporteItem> buyables;
         boolean cycled = false;
-        if (unseen.isEmpty()) {
-            cycled = true;
-            mem.shownOptionTickers.clear();
-            unseen = filterRadar(fullRadar, requestedClass, false, Set.of())
-                    .stream()
-                    .filter(c -> c.verdict() != Verdict.EVITAR)
+
+        if (!excludeShown) {
+            AporteSugestaoResponse resp = scannerService.sugerirAporte(valor, tiposAtivo, defaultQtd, "SCORE", true, true);
+            buyables = resp.sugestoes().stream()
+                    .filter(item -> item.verdict() == Verdict.COMPRAR && item.valorSugerido().signum() > 0)
                     .toList();
+        } else {
+            AporteSugestaoResponse allResp = scannerService.sugerirAporte(valor, tiposAtivo, 0, "SCORE", true, true);
+            List<AporteItem> allBuyables = allResp.sugestoes().stream()
+                    .filter(item -> item.verdict() == Verdict.COMPRAR && item.valorSugerido().signum() > 0)
+                    .toList();
+            List<AporteItem> unseen = allBuyables.stream()
+                    .filter(item -> !mem.shownOptionTickers.contains(item.ticker()))
+                    .limit(defaultQtd)
+                    .toList();
+            if (unseen.isEmpty() && !allBuyables.isEmpty()) {
+                String msg = String.format(PT_BR,
+                        "Não há outras opções com selo **COMPRAR** no radar amplo da B3 além das já exibidas (%s). Você pode comparar essas opções, consultar um ticker específico ou ajustar a classe desejada.",
+                        String.join(", ", mem.shownOptionTickers));
+                return finalizeReply(sessionId, mem, Intent.OPTIONS, msg, "APORTE", List.of("sugerir_aporte"), rawQuestion);
+            } else {
+                buyables = redistributeAporteItems(unseen, valor);
+            }
         }
 
-        List<RadarCandidate> nextBatch = unseen.stream().limit(3).toList();
-        if (nextBatch.isEmpty()) {
-            String msg = "No momento ja cobrimos os ativos validos do radar local. Digite qualquer codigo da B3 (como `ABCB4`, `PSSA3`, `VALE3` ou `ALUP11`) que eu busco os dados e rodo a sua tese na hora.";
-            return finalizeReply(sessionId, mem, Intent.OPTIONS, msg, "RADAR B3", List.of("explore_b3_alternatives"), rawQuestion);
+        String filtroLabel = formatTiposFiltroLabel(tiposAtivo);
+        if (buyables.isEmpty()) {
+            String msg = String.format(PT_BR,
+                    "No momento não há opções de **%s** com selo **COMPRAR** no radar amplo da B3. Tente ampliar as classes (ex.: incluir FIIs ou todos os ativos) ou consultar um ticker específico.",
+                    filtroLabel);
+            return finalizeReply(sessionId, mem, Intent.OPTIONS, msg, "APORTE", List.of("sugerir_aporte"), rawQuestion);
         }
-
-        List<RadarCandidate> newBuys = nextBatch.stream().filter(c -> c.verdict() == Verdict.COMPRAR).toList();
-        List<RadarCandidate> newWatch = nextBatch.stream().filter(c -> c.verdict() != Verdict.COMPRAR).toList();
 
         StringBuilder sb = new StringBuilder();
         if (cycled) {
-            sb.append("Ja passamos por todas as alternativas mapeadas desse grupo no radar, entao abri uma nova rodada comparando os melhores colocados:\n\n");
-        } else if (!newBuys.isEmpty() && newWatch.isEmpty()) {
-            sb.append("Claro! Saindo das anteriores, encontrei estas **novas opcoes aprovadas em COMPRAR** agora na B3:\n\n");
-        } else if (!newBuys.isEmpty()) {
-            sb.append("Indo alem das que ja vimos, separei mais alternativas do radar B3 (incluindo quem ja esta em compra e quem esta quase no preco-teto):\n\n");
+            sb.append(String.format(PT_BR,
+                    "Reiniciando a lista de opções compráveis (%s) para **R$ %.2f**:\n\n",
+                    filtroLabel, valor.doubleValue()));
         } else {
-            String label = "ACAO".equals(requestedClass) ? "acoes" : ("FII".equals(requestedClass) ? "FIIs" : "alternativas");
-            sb.append("Saindo daquelas anteriores, estas sao as proximas **").append(label)
-              .append("** mais fortes do radar pela sua tese (boas para acompanhar ate encostarem no preco-teto):\n\n");
+            sb.append(String.format(PT_BR,
+                    "Opções com selo **COMPRAR** para seu aporte de **R$ %.2f** (%s):\n\n",
+                    valor.doubleValue(), filtroLabel));
         }
 
-        List<String> batchTickers = new ArrayList<>();
-        for (RadarCandidate c : nextBatch) {
-            batchTickers.add(c.ticker());
-            sb.append(formatCandidateBullet(c)).append("\n");
+        List<String> chosenTickers = new ArrayList<>();
+        for (AporteItem item : buyables) {
+            chosenTickers.add(item.ticker());
+            sb.append(formatAporteItemBullet(item)).append("\n");
         }
 
-        sb.append("\nQuer que eu **compare essas ").append(batchTickers.size())
-          .append("**, aprofunde nos riscos de alguma delas ou puxe **mais uma leva** do radar?");
+        mem.shownOptionTickers.addAll(chosenTickers);
+        mem.lastTickers = chosenTickers;
+        return finalizeReply(sessionId, mem, Intent.OPTIONS, sb.toString().trim(), "APORTE", List.of("sugerir_aporte"), rawQuestion);
+    }
 
-        mem.shownOptionTickers.addAll(batchTickers);
-        mem.lastTickers = batchTickers;
-        return finalizeReply(sessionId, mem, Intent.OPTIONS, sb.toString(), String.join(", ", batchTickers), List.of("explore_b3_alternatives"), rawQuestion);
+    private List<AporteItem> redistributeAporteItems(List<AporteItem> items, BigDecimal valor) {
+        if (items.isEmpty()) return List.of();
+        double totalWeight = items.stream().mapToDouble(i -> Math.max(1, i.score())).sum();
+        BigDecimal distributed = BigDecimal.ZERO;
+        List<AporteItem> result = new ArrayList<>();
+        for (int idx = 0; idx < items.size(); idx++) {
+            AporteItem item = items.get(idx);
+            double share = Math.max(1, item.score()) / totalWeight;
+            BigDecimal amount = idx == items.size() - 1
+                    ? valor.subtract(distributed).setScale(2, RoundingMode.HALF_UP)
+                    : valor.multiply(BigDecimal.valueOf(share)).setScale(2, RoundingMode.HALF_UP);
+            if (amount.signum() <= 0) continue;
+            distributed = distributed.add(amount);
+            int cotas = item.precoAtual().signum() > 0
+                    ? amount.divide(item.precoAtual(), 0, RoundingMode.DOWN).intValue() : 0;
+            result.add(new AporteItem(
+                    item.ticker(), item.name(), item.tipoAtivo(), item.assetType(), item.sector(),
+                    item.inPortfolio(), item.precoAtual(), item.verdict(), item.score(),
+                    item.dyPct(), item.margemSegurancaPct(),
+                    BigDecimal.valueOf(share * 100).setScale(2, RoundingMode.HALF_UP), amount, cotas,
+                    item.fonteDados(), item.camposFaltantes()
+            ));
+        }
+        return result;
+    }
+
+    private String formatAporteItemBullet(AporteItem item) {
+        String origem = item.inPortfolio() ? "Na carteira" : "Nova oportunidade";
+        String classe = switch (item.tipoAtivo()) {
+            case ACAO -> "Ação";
+            case FII -> "FII";
+            case ETF -> "ETF";
+            case BDR -> "BDR";
+            case TESOURO_SELIC -> "Tesouro Direto";
+            case RENDA_FIXA -> "Renda Fixa";
+            case FUNDO -> "Fundo";
+        };
+        return String.format(PT_BR,
+                "• **%s** (%s · %s) — **COMPRAR** | Score **%d/100** | Preço **R$ %.2f** | DY **%.2f%%** | Margem **%+.1f%%** | **Aporte: R$ %.2f** (%d cotas)",
+                item.ticker(), classe, origem, item.score(),
+                item.precoAtual().doubleValue(), item.dyPct().doubleValue(),
+                item.margemSegurancaPct().doubleValue(),
+                item.valorSugerido().doubleValue(), item.cotasSugeridas());
+    }
+
+    private static String formatTiposFiltroLabel(List<String> tiposAtivo) {
+        if (tiposAtivo == null || tiposAtivo.isEmpty() || tiposAtivo.contains("TODOS")) {
+            return "todas as classes · inclui novas oportunidades";
+        }
+        if (tiposAtivo.equals(List.of("ACAO", "ETF", "BDR"))) {
+            return "Ações/ETFs/BDRs · sem FIIs";
+        }
+        return String.join(", ", tiposAtivo) + " · inclui novas oportunidades";
     }
 
     private String formatCandidateBullet(RadarCandidate c) {
@@ -427,6 +475,12 @@ public class LocalThesisConversationEngine {
 
     private AiChatResponse answerPortfolioOrOpenConversation(String sessionId, SessionMemory mem, String qNorm, String rawQuestion) {
         PortfolioSummary p = portfolioService.getConsolidatedPortfolio(null);
+        if (p.assets().isEmpty()) {
+            String emptyMsg = String.format(PT_BR,
+                    "Sua carteira ainda nao possui ativos cadastrados. Clique em **Adicionar / Importar Ativos** no topo para incluir um ticker em 1 passo ou arrastar sua planilha da B3, ou me peca **\"quais opcoes boas para comprar hoje?\"** para analisar oportunidades sob a NTN-B de **%.2f%%**.",
+                    p.ntnbRealRatePct());
+            return finalizeReply(sessionId, mem, Intent.PORTFOLIO_TOPIC, emptyMsg, "CARTEIRA", List.of("get_portfolio_thesis_overview"), rawQuestion);
+        }
 
         if (qNorm.contains("vender") || qNorm.contains("evitar") || qNorm.contains("bloquead") || qNorm.contains("ruim") || qNorm.contains("problema")) {
             List<AssetReport> blockedOrExpensive = p.assets().stream()
@@ -475,16 +529,9 @@ public class LocalThesisConversationEngine {
         }
 
         if (qNorm.contains("aport") || qNorm.contains("alocar") || qNorm.contains("1000") || qNorm.contains("mes")) {
-            List<AssetReport> buys = p.assets().stream().filter(a -> a.evaluation().verdict() == Verdict.COMPRAR).toList();
-            String lines = buys.stream()
-                    .map(a -> String.format(PT_BR, "• **%s**: **R$ %.2f** — %s", a.ticker(), a.suggestedContribution().doubleValue(), a.evaluation().shortSummary()))
-                    .collect(Collectors.joining("\n"));
-            mem.lastTickers = buys.stream().map(AssetReport::ticker).toList();
-            mem.shownOptionTickers.addAll(mem.lastTickers);
-            String text = String.format(PT_BR,
-                    "Para o aporte planejado de **R$ %.2f**, o motor direciona o caixa apenas para quem esta em **COMPRAR** hoje:\n\n%s\n\nSe quiser ver **opcoes fora da sua carteira atual**, e so pedir *\"me da outras opcoes\"* ou *\"quero ver acoes\"*.",
-                    p.plannedContribution().doubleValue(), lines);
-            return finalizeReply(sessionId, mem, Intent.OPTIONS, text, "APORTE", List.of("get_portfolio_thesis_overview"), rawQuestion);
+            Double extracted = extractDouble(APORTE_REGEX, rawQuestion);
+            BigDecimal valor = extracted != null ? BigDecimal.valueOf(extracted) : p.plannedContribution();
+            return answerAporteRecommendation(sessionId, mem, qNorm, rawQuestion, valor, false);
         }
 
         // Resposta aberta conversacional (nunca despeja o mesmo Parecer Executivo chumbado repetido!)
@@ -588,7 +635,14 @@ public class LocalThesisConversationEngine {
     private static boolean isOptionRefinementFollowUp(String q) {
         return q.contains("fora da carteira") || q.contains("so acoes") || q.contains("so acao")
                 || q.contains("so fii") || q.contains("e acoes") || q.contains("e fiis")
+                || q.contains("sem fii") || q.contains("nao so fii") || q.contains("nao apenas fii")
+                || q.contains("etf") || q.contains("bdr")
                 || q.contains("tijolo") || q.contains("papel");
+    }
+
+    public static boolean isBroadOpportunityQuery(String rawQuestion) {
+        String qNorm = normalize(rawQuestion);
+        return isAskingForRecommendations(qNorm) || isAskingForOtherOptions(qNorm);
     }
 
     private static boolean isAskingForRecommendations(String q) {
@@ -596,7 +650,15 @@ public class LocalThesisConversationEngine {
                 || q.contains("recomenda") || q.contains("boas para comprar") || q.contains("boa pra comprar")
                 || q.contains("boa de comprar") || q.contains("bom pra comprar") || q.contains("o que comprar")
                 || q.contains("quais comprar") || q.contains("quais acoes") || q.contains("quais fiis")
-                || q.contains("onde investir") || q.contains("comprar hoje") || q.contains("comprar agora");
+                || q.contains("onde investir") || q.contains("o que investir") || q.contains("onde aportar")
+                || q.contains("onde alocar") || q.contains("comprar hoje") || q.contains("comprar agora")
+                || q.contains("opcoes boas") || q.contains("boas opcoes") || q.contains("melhores opcoes")
+                || q.contains("melhores acoes") || q.contains("melhores fiis") || q.contains("boas acoes")
+                || q.contains("bons fiis") || q.contains("bons ativos") || q.contains("acoes baratas")
+                || q.contains("acoes descontadas") || q.contains("pagadoras de dividendos")
+                || q.contains("o que tem de bom") || q.contains("o que vale a pena")
+                || q.contains("renda fixa") || q.contains("tesouro") || q.contains("cdb")
+                || q.contains("lci") || q.contains("lca");
     }
 
     private static boolean isAssetFollowUpQuestion(String q) {
@@ -609,6 +671,48 @@ public class LocalThesisConversationEngine {
 
     private static boolean isExplicitPortfolioWideQuestion(String q) {
         return q.contains("carteira") || q.contains("hhi") || q.contains("diversifica") || q.contains("meus ativos");
+    }
+
+    private static List<String> detectTiposAtivoFilter(String q, List<String> fallback) {
+        if (q.contains("tesouro") || q.contains("ntn-b") || q.contains("ipca+")) {
+            return List.of("TESOURO_SELIC");
+        }
+        if (q.contains("renda fixa") || q.contains("cdb") || q.contains("lci") || q.contains("lca")) {
+            return List.of("TESOURO_SELIC", "RENDA_FIXA", "FUNDO");
+        }
+        boolean excludeFii = q.contains("sem fii") || q.contains("sem fundo")
+                || q.contains("nao so fii") || q.contains("nao apenas fii")
+                || q.contains("tirando fii") || q.contains("exceto fii")
+                || q.contains("excluir fii") || q.contains("menos fii")
+                || q.contains("alem de fii") || q.contains("fora fii");
+        boolean onlyStocks = q.contains("so acao") || q.contains("so acoes")
+                || q.contains("apenas acao") || q.contains("apenas acoes")
+                || q.contains("somente acao") || q.contains("somente acoes");
+        if (excludeFii || onlyStocks) {
+            return List.of("ACAO", "ETF", "BDR");
+        }
+        boolean onlyFii = q.contains("so fii") || q.contains("apenas fii") || q.contains("somente fii");
+        if (onlyFii) {
+            return List.of("FII");
+        }
+        if (q.contains("so etf") || q.contains("apenas etf") || q.contains("somente etf") || q.contains("etf")) {
+            return List.of("ETF");
+        }
+        if (q.contains("so bdr") || q.contains("apenas bdr") || q.contains("somente bdr") || q.contains("bdr")) {
+            return List.of("BDR");
+        }
+        boolean mentionsStock = q.contains("acao") || q.contains("acoes") || q.contains("empresa");
+        boolean mentionsFii = q.contains("fii") || q.contains("fundo imob") || q.contains("tijolo") || q.contains("recebive");
+        if (mentionsStock && !mentionsFii) {
+            return List.of("ACAO");
+        }
+        if (mentionsFii && !mentionsStock) {
+            return List.of("FII");
+        }
+        if (q.contains("fundo")) {
+            return List.of("FUNDO", "FII");
+        }
+        return (fallback == null || fallback.isEmpty()) ? List.of("TODOS") : fallback;
     }
 
     private static String detectClassFilter(String q, String fallback) {

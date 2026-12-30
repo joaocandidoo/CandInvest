@@ -27,6 +27,10 @@ public record AssetDetailResponse(
         ThesisEvaluation evaluation,
         QualitativeRedFlags qualitativeRedFlags,
         List<PricePoint> priceHistory,
-        List<DividendPoint> dividendHistory
+        List<DividendPoint> dividendHistory,
+        String fonteDados,
+        BigDecimal cdiPct,
+        BigDecimal tetoAjustadoCdi,
+        String motivoIndisponibilidade
 ) {
 }

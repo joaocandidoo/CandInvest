@@ -4,5 +4,6 @@ public enum RuleStatus {
     APROVADO,
     ALERTA,
     BLOQUEADO,
-    ISENTO
+    ISENTO,
+    INCONCLUSIVO
 }

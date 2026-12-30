@@ -120,8 +120,14 @@ public class SolvencyBlockerRule implements ThesisRule {
                     asset.altmanZDoublePrime(), rules.altmanZBloqueio()));
         }
 
-        String metric = String.format(PT_BR, "Div/EBITDA %.2fx | Liq.Corr %.2f",
-                asset.netDebtToEbitda(), asset.currentRatio());
+        if (blockers.isEmpty() && asset.isMissing(AssetFundamentals.DIV_LIQ_EBITDA)) {
+            return Inconclusive.of("Seguranca", "Bloqueios Automaticos (Munger)",
+                    "Div. Liq./EBITDA (EBITDA negativo ou indisponivel)",
+                    "Tese Candivest (Secoes 3 e 4)");
+        }
+        String metric = asset.isMissing(AssetFundamentals.DIV_LIQ_EBITDA)
+                ? "Div/EBITDA n/d"
+                : String.format(PT_BR, "Div/EBITDA %.2fx | Liq.Corr %.2f", asset.netDebtToEbitda(), asset.currentRatio());
 
         if (!blockers.isEmpty()) {
             return new RuleResult(
