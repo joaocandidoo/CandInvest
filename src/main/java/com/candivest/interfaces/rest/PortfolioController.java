@@ -63,6 +63,7 @@ public class PortfolioController {
     public ResponseEntity<?> sugerirAporte(
             @RequestParam BigDecimal valor,
             @RequestParam(required = false) List<String> tiposAtivo,
+            @RequestParam(required = false) String subClasse,
             @RequestParam(required = false) Integer qtdOpcoes,
             @RequestParam(required = false) String ordenarPor,
             @RequestParam(required = false, defaultValue = "true") boolean apenasComprar,
@@ -72,7 +73,7 @@ public class PortfolioController {
     ) {
         try {
             return ResponseEntity.ok(opportunityScannerService.sugerirAporte(
-                    valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira, modoAlocacao, moeda));
+                    valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira, modoAlocacao, moeda, subClasse));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
         }
@@ -91,11 +92,40 @@ public class PortfolioController {
             @RequestParam(required = false) String busca,
             @RequestParam(required = false, defaultValue = "SCORE") String ordenarPor,
             @RequestParam(required = false, defaultValue = "25") Integer limite,
-            @RequestParam(required = false, defaultValue = "1") Integer pagina
+            @RequestParam(required = false, defaultValue = "1") Integer pagina,
+            @RequestParam(required = false) String mercado
     ) {
         try {
             return ResponseEntity.ok(marketCatalogService.searchOpportunities(
-                    tiposAtivo, vereditos, setor, busca, ordenarPor, limite, pagina
+                    tiposAtivo, vereditos, setor, busca, ordenarPor, limite, pagina, mercado
+            ));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
+        }
+    }
+
+    @GetMapping("/global/oportunidades")
+    public ResponseEntity<?> getGlobalOportunidades(
+            @RequestParam(required = false) List<String> subClasse,
+            @RequestParam(required = false) String setor,
+            @RequestParam(required = false) String tag,
+            @RequestParam(required = false) List<String> veredito,
+            @RequestParam(required = false) List<String> vereditos,
+            @RequestParam(required = false) String busca,
+            @RequestParam(required = false) String ordenar,
+            @RequestParam(required = false) String ordenarPor,
+            @RequestParam(required = false, defaultValue = "1") Integer pagina,
+            @RequestParam(required = false) Integer tamanho,
+            @RequestParam(required = false) Integer limite
+    ) {
+        try {
+            List<String> effVereditos = (veredito != null && !veredito.isEmpty()) ? veredito : vereditos;
+            String effSort = (ordenar != null && !ordenar.isBlank())
+                    ? ordenar
+                    : ((ordenarPor != null && !ordenarPor.isBlank()) ? ordenarPor : "SCORE");
+            Integer effSize = tamanho != null ? tamanho : (limite != null ? limite : 20);
+            return ResponseEntity.ok(marketCatalogService.searchGlobalOpportunities(
+                    subClasse, setor, tag, effVereditos, busca, effSort, pagina, effSize
             ));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));

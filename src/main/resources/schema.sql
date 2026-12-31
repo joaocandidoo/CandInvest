@@ -126,11 +126,13 @@ CREATE TABLE IF NOT EXISTS market_catalog (
     campos_faltantes TEXT NOT NULL DEFAULT '',
     fonte_dados TEXT NOT NULL,
     updated_at TEXT NOT NULL,
-    moeda TEXT NOT NULL DEFAULT 'BRL'
+    moeda TEXT NOT NULL DEFAULT 'BRL',
+    tags TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_market_catalog_tipo_verdict ON market_catalog (tipo_ativo, verdict, score DESC);
 CREATE INDEX IF NOT EXISTS idx_market_catalog_verdict_score ON market_catalog (verdict, score DESC);
+CREATE INDEX IF NOT EXISTS idx_market_catalog_tipo_asset ON market_catalog (tipo_ativo, asset_type, verdict, score DESC);
 
 CREATE TABLE IF NOT EXISTS fx_rates (
     pair TEXT NOT NULL,

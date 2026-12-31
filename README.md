@@ -1,6 +1,6 @@
 # CandInvest — Consolidador B3, Motor de Tese Quantitativa e Copiloto IA
 
-O **CandInvest** é uma plataforma web em **Java 17 + Spring Boot 3** para consolidação de carteiras de Ações e FIIs da B3, avaliação fundamentalista automatizada voltada à renda passiva de longo prazo e suporte analítico com **Google Gemini API** — mantendo **100% da matemática financeira e fiscal determinística no backend Java**.
+O **CandInvest** é uma plataforma web em **Java 21 + Spring Boot 3** para consolidação de carteiras de Ações e FIIs da B3, avaliação fundamentalista automatizada voltada à renda passiva de longo prazo e suporte analítico com **Google Gemini API** — mantendo **100% da matemática financeira e fiscal determinística no backend Java**.
 
 ---
 
@@ -55,7 +55,7 @@ flowchart LR
 
 | Camada | Tecnologias |
 | :--- | :--- |
-| **Linguagem & Runtime** | Java 17 |
+| **Linguagem & Runtime** | Java 21 |
 | **Backend & API REST** | Spring Boot 3.4.3 (`spring-boot-starter-web`, `spring-boot-starter-jdbc`) |
 | **Banco de Dados & Cache** | SQLite 3 (`org.xerial:sqlite-jdbc:3.49.1.0`) |
 | **Ingestão & HTTP** | OpenCSV 5.9, Jackson, Java `HttpClient` nativo |
@@ -93,7 +93,7 @@ CandInvest/
 ├── Abrir Candivest.cmd                    # Atalho Windows (1 clique)
 ├── abrir-candivest.ps1                    # Script launcher em background + abertura do navegador
 ├── run-candivest.ps1                      # Script para iniciar via Gradle bootRun
-├── build.gradle                           # Dependencias e configuracao de build Java 17
+├── build.gradle                           # Dependencias e configuracao de build Java 21
 └── settings.gradle                        # Definicao do projeto Gradle
 ```
 
@@ -102,7 +102,7 @@ CandInvest/
 ## Como Instalar e Rodar
 
 ### 1. Pré-requisitos
-- **Java JDK 17** ou superior instalado (`java -version`)
+- **Java JDK 21** ou superior instalado (`java -version`)
 - **Gradle 8+** instalado (`gradle -v`)
 
 ### 2. Clonar o repositório

@@ -169,8 +169,8 @@ public class B3MarketDataClient implements MarketDataProvider {
         HistoryPeriod hp = HistoryPeriod.parse(periodo);
         LocalDate fromDate = hp.startDate(LocalDate.now());
 
-        // 1. Garante cache de 5 anos no SQLite (sem refazer download se estiver fresco).
-        ensureExtendedHistoryCached(cleanTicker, fallbackPrice, fallbackAnnualDividend);
+        // 1. Garante cache no SQLite (5 anos por padrao; 10 anos / max quando solicitado).
+        ensureExtendedHistoryCached(cleanTicker, hp, fallbackPrice, fallbackAnnualDividend);
 
         List<PricePoint> prices = historyRepository.findPrices(cleanTicker, fromDate);
         List<DividendPoint> divs = historyRepository.findDividends(cleanTicker, fromDate);
@@ -188,34 +188,49 @@ public class B3MarketDataClient implements MarketDataProvider {
         return new AssetHistory(prices, divs, latestPrice, liq, displayName);
     }
 
-    private void ensureExtendedHistoryCached(String cleanTicker, double fallbackPrice, double fallbackAnnualDividend) {
+    private void ensureExtendedHistoryCached(String cleanTicker, HistoryPeriod hp, double fallbackPrice, double fallbackAnnualDividend) {
+        boolean needsLongHistory = hp == HistoryPeriod.A10 || hp == HistoryPeriod.MAX;
         Optional<Instant> lastFetched = historyRepository.findLastFetchedAt(cleanTicker);
         int existingCount = historyRepository.countPrices(cleanTicker);
+        boolean hasLongHistory = !needsLongHistory || historyRepository.findOldestPriceDate(cleanTicker)
+                .map(d -> !d.isAfter(LocalDate.now().minusYears(6)))
+                .orElse(false);
         if (lastFetched.isPresent()
                 && existingCount >= 20
+                && hasLongHistory
                 && Duration.between(lastFetched.get(), Instant.now()).toHours() < HISTORY_CACHE_HOURS) {
             return;
         }
 
         boolean isGlobal = isGlobalTicker(cleanTicker);
         String moeda = isGlobal ? "USD" : "BRL";
+        String yahooRange = hp == HistoryPeriod.MAX ? "max" : (hp == HistoryPeriod.A10 ? "10y" : "5y");
 
         if (enabled) {
-            Optional<AssetHistory> weekly5y = fetchYahooHistory(cleanTicker, "5y", "1wk");
+            Optional<AssetHistory> weeklyLong = fetchYahooHistory(cleanTicker, yahooRange, "1wk");
+            if ((weeklyLong.isEmpty() || weeklyLong.get().prices().isEmpty()) && hp == HistoryPeriod.MAX) {
+                weeklyLong = fetchYahooHistory(cleanTicker, "max", "1mo");
+            }
+            if ((weeklyLong.isEmpty() || weeklyLong.get().prices().isEmpty()) && needsLongHistory) {
+                weeklyLong = fetchYahooHistory(cleanTicker, "10y", "1wk");
+            }
+            if (weeklyLong.isEmpty() || weeklyLong.get().prices().isEmpty()) {
+                weeklyLong = fetchYahooHistory(cleanTicker, "5y", "1wk");
+            }
             Optional<AssetHistory> daily1m = fetchYahooHistory(cleanTicker, "1mo", "1d");
             List<PricePoint> mergedPrices = new ArrayList<>();
             List<DividendPoint> mergedDivs = new ArrayList<>();
             BigDecimal latest = scale2(fallbackPrice);
             BigDecimal liq = BigDecimal.ZERO;
             String displayName = cleanTicker;
-            String provider = isGlobal ? "Yahoo Global 5y" : "Yahoo B3 5y";
+            String provider = (isGlobal ? "Yahoo Global " : "Yahoo B3 ") + yahooRange;
 
-            if (weekly5y.isPresent() && !weekly5y.get().prices().isEmpty()) {
-                mergedPrices.addAll(weekly5y.get().prices());
-                mergedDivs.addAll(weekly5y.get().dividends());
-                latest = weekly5y.get().latestPrice();
-                liq = weekly5y.get().dailyLiquidity();
-                displayName = weekly5y.get().displayName();
+            if (weeklyLong.isPresent() && !weeklyLong.get().prices().isEmpty()) {
+                mergedPrices.addAll(weeklyLong.get().prices());
+                mergedDivs.addAll(weeklyLong.get().dividends());
+                latest = weeklyLong.get().latestPrice();
+                liq = weeklyLong.get().dailyLiquidity();
+                displayName = weeklyLong.get().displayName();
             }
             if (daily1m.isPresent() && !daily1m.get().prices().isEmpty()) {
                 mergedPrices.addAll(daily1m.get().prices());
@@ -851,6 +866,13 @@ public class B3MarketDataClient implements MarketDataProvider {
     }
 
 
+    public static boolean isB3StockTicker(String ticker) {
+        if (ticker == null || ticker.isBlank()) return false;
+        String clean = ticker.trim().toUpperCase(Locale.ROOT);
+        if (KNOWN_STOCK_UNITS.contains(clean)) return true;
+        return clean.matches("^[A-Z]{4}[345678]$");
+    }
+
     public static AssetType classifyAssetType(String ticker, String name) {
         Optional<GlobalAssetUniverse.GlobalSeed> global = GlobalAssetUniverse.find(ticker);
         if (global.isPresent()) {
@@ -859,9 +881,15 @@ public class B3MarketDataClient implements MarketDataProvider {
         if (isGlobalTicker(ticker)) {
             return AssetType.STOCK_US;
         }
+        String cleanTicker = ticker == null ? "" : ticker.trim().toUpperCase(Locale.ROOT);
+        if (isB3StockTicker(cleanTicker)) {
+            return AssetType.ACAO;
+        }
         String upper = (name == null ? "" : name).toUpperCase();
-        boolean looksLikeFii = upper.contains("FII") || upper.contains("IMOB") || upper.contains("FUNDO")
-                || (ticker.endsWith("11") && !KNOWN_STOCK_UNITS.contains(ticker));
+        boolean looksLikeFii = (cleanTicker.endsWith("11") && !KNOWN_STOCK_UNITS.contains(cleanTicker))
+                || upper.contains("FII")
+                || upper.contains("FUNDO IMOB")
+                || upper.contains("FUNDO DE INVESTIMENTO IMOB");
         if (!looksLikeFii) {
             return AssetType.ACAO;
         }

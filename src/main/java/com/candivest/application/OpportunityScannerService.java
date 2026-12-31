@@ -34,6 +34,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -247,8 +248,21 @@ public class OpportunityScannerService {
             boolean inPortfolio, BigDecimal precoAtual, Verdict verdict, int score,
             BigDecimal dyPct, BigDecimal margemSegurancaPct,
             BigDecimal percentualAporte, BigDecimal valorSugerido, int cotasSugeridas,
-            String fonteDados, List<String> camposFaltantes, String moeda
-    ) {}
+            String fonteDados, List<String> camposFaltantes, String moeda,
+            BigDecimal precoNativo, BigDecimal cotasFracionadas, BigDecimal rentabilidadeAnualPct
+    ) {
+        public AporteItem(
+                String ticker, String name, TipoAtivo tipoAtivo, AssetType assetType, String sector,
+                boolean inPortfolio, BigDecimal precoAtual, Verdict verdict, int score,
+                BigDecimal dyPct, BigDecimal margemSegurancaPct,
+                BigDecimal percentualAporte, BigDecimal valorSugerido, int cotasSugeridas,
+                String fonteDados, List<String> camposFaltantes, String moeda
+        ) {
+            this(ticker, name, tipoAtivo, assetType, sector, inPortfolio, precoAtual, verdict, score,
+                    dyPct, margemSegurancaPct, percentualAporte, valorSugerido, cotasSugeridas,
+                    fonteDados, camposFaltantes, moeda, precoAtual, BigDecimal.valueOf(cotasSugeridas), dyPct);
+        }
+    }
 
     public record AporteSugestaoResponse(
             BigDecimal valorAporte, List<String> tiposAtivo, String ordenarPor, boolean apenasComprar,
@@ -266,10 +280,19 @@ public class OpportunityScannerService {
                 "TESE_AUTO", "BRL");
     }
 
-    // Motor de aporte conectado ao market_catalog com 3 modos: TESE_AUTO, METAS_USUARIO e HIBRIDO.
     public AporteSugestaoResponse sugerirAporte(
             BigDecimal valor, List<String> tiposAtivo, Integer qtdOpcoes, String ordenarPor,
             Boolean apenasComprar, Boolean incluirForaDaCarteira, String modoAlocacaoParam, String moedaParam
+    ) {
+        return sugerirAporte(valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira,
+                modoAlocacaoParam, moedaParam, null);
+    }
+
+    // Motor de aporte conectado ao market_catalog com 3 modos: TESE_AUTO, METAS_USUARIO e HIBRIDO.
+    public AporteSugestaoResponse sugerirAporte(
+            BigDecimal valor, List<String> tiposAtivo, Integer qtdOpcoes, String ordenarPor,
+            Boolean apenasComprar, Boolean incluirForaDaCarteira, String modoAlocacaoParam, String moedaParam,
+            String subClasseParam
     ) {
         if (valor == null || valor.signum() <= 0) {
             throw new IllegalArgumentException("Informe um valor de aporte maior que zero.");
@@ -277,7 +300,11 @@ public class OpportunityScannerService {
         EnumSet<TipoAtivo> allowed = MarketCatalogService.parseTiposAtivo(tiposAtivo);
         AllocationMode mode = AllocationMode.parse(modoAlocacaoParam);
         String targetCurrency = fxRateService.normalizeCurrency(moedaParam);
-        BigDecimal usdBrl = fxRateService.getUsdBrlRate().rate();
+        BigDecimal rawUsdBrl = fxRateService.getUsdBrlRate() != null ? fxRateService.getUsdBrlRate().rate() : null;
+        BigDecimal usdBrl = (rawUsdBrl != null && rawUsdBrl.signum() > 0) ? rawUsdBrl : BigDecimal.valueOf(5.75);
+
+        AssetType globalSubClasse = parseGlobalSubClasse(subClasseParam);
+        boolean globalOnly = allowed.size() == 1 && allowed.contains(TipoAtivo.GLOBAL);
 
         String sortKey = ordenarPor == null || ordenarPor.isBlank() ? "SCORE" : ordenarPor.trim().toUpperCase();
         if (!Set.of("SCORE", "MARGEM_SEGURANCA", "DY", "RENTABILIDADE", "LIQUIDEZ", "PVP", "PL").contains(sortKey)) {
@@ -290,8 +317,13 @@ public class OpportunityScannerService {
         List<MarketCatalogItem> eligible = marketCatalogService
                 .queryForContribution(allowed, mode == AllocationMode.METAS_USUARIO ? false : onlyBuy, sortKey)
                 .stream()
+                .filter(c -> c != null && c.tipoAtivo() != null)
                 .filter(c -> outside || c.inPortfolio())
                 .filter(c -> c.price() != null && c.price().signum() > 0)
+                .filter(c -> !globalOnly || c.tipoAtivo() == TipoAtivo.GLOBAL)
+                .filter(c -> globalSubClasse == null
+                        || c.tipoAtivo() != TipoAtivo.GLOBAL
+                        || c.assetType() == globalSubClasse)
                 .toList();
 
         if (mode == AllocationMode.METAS_USUARIO && onlyBuy) {
@@ -314,11 +346,12 @@ public class OpportunityScannerService {
         BigDecimal distributed = BigDecimal.ZERO;
 
         if (mode == AllocationMode.TESE_AUTO || eligible.isEmpty()) {
-            List<MarketCatalogItem> chosen = eligible.subList(0, effectiveLimit);
+            List<MarketCatalogItem> chosen = new ArrayList<>(eligible.subList(0, effectiveLimit));
+            chosen = pruneUnaffordableWholeShareAssets(chosen, valorScaled, targetCurrency, usdBrl, c -> BigDecimal.valueOf(Math.max(1, c.score())));
             double totalWeight = chosen.stream().mapToDouble(c -> Math.max(1, c.score())).sum();
             for (int i = 0; i < chosen.size(); i++) {
                 MarketCatalogItem c = chosen.get(i);
-                double share = Math.max(1, c.score()) / totalWeight;
+                double share = totalWeight > 0 ? Math.max(1, c.score()) / totalWeight : 0.0;
                 BigDecimal amount = i == chosen.size() - 1
                         ? valorScaled.subtract(distributed).setScale(2, RoundingMode.HALF_UP)
                         : valorScaled.multiply(BigDecimal.valueOf(share)).setScale(2, RoundingMode.HALF_UP);
@@ -368,7 +401,6 @@ public class OpportunityScannerService {
 
             // Seleciona ate effectiveLimit melhores ativos respeitando classes priorizadas.
             List<MarketCatalogItem> chosen = new ArrayList<>();
-            Map<TipoAtivo, BigDecimal> assetWeights = new LinkedHashMap<>();
             Map<TipoAtivo, List<MarketCatalogItem>> chosenByClass = new EnumMap<>(TipoAtivo.class);
             int remaining = effectiveLimit;
             int idxClass = 0;
@@ -383,6 +415,20 @@ public class OpportunityScannerService {
                     remaining--;
                 }
                 idxClass++;
+            }
+
+            // Remove ativos B3 de lote inteiro que ficariam com 0 cotas e redistribui o valor entre os demais.
+            final Map<TipoAtivo, BigDecimal> finalClassWeights = classWeights;
+            chosen = pruneUnaffordableWholeShareAssets(chosen, valorScaled, targetCurrency, usdBrl, c -> {
+                BigDecimal cw = finalClassWeights.getOrDefault(c.tipoAtivo(), BigDecimal.ONE);
+                return mode == AllocationMode.HIBRIDO
+                        ? cw.multiply(BigDecimal.valueOf(Math.max(1, c.score())))
+                        : cw;
+            });
+
+            chosenByClass.clear();
+            for (MarketCatalogItem c : chosen) {
+                chosenByClass.computeIfAbsent(c.tipoAtivo(), k -> new ArrayList<>()).add(c);
             }
 
             BigDecimal activeClassWeightSum = chosenByClass.keySet().stream()
@@ -431,20 +477,111 @@ public class OpportunityScannerService {
                 mode.name(), targetCurrency, usdBrl, alocacaoPorClasse);
     }
 
+    private static boolean requiresWholeShare(MarketCatalogItem c) {
+        if (c == null || c.tipoAtivo() == null) return false;
+        if (c.tipoAtivo() == TipoAtivo.GLOBAL || "USD".equalsIgnoreCase(c.moeda())) return false;
+        return switch (c.tipoAtivo()) {
+            case ACAO, FII, ETF, BDR -> true;
+            case RENDA_FIXA, TESOURO_SELIC, FUNDO, GLOBAL -> false;
+        };
+    }
+
+    private List<MarketCatalogItem> pruneUnaffordableWholeShareAssets(
+            List<MarketCatalogItem> initial,
+            BigDecimal totalValue,
+            String targetCurrency,
+            BigDecimal usdBrl,
+            java.util.function.Function<MarketCatalogItem, BigDecimal> weightFn
+    ) {
+        List<MarketCatalogItem> current = new ArrayList<>(initial);
+        while (!current.isEmpty()) {
+            BigDecimal sumW = current.stream()
+                    .map(c -> weightFn.apply(c).max(BigDecimal.ONE))
+                    .reduce(BigDecimal.ZERO, BigDecimal::add);
+            int worstIdx = -1;
+            BigDecimal worstPrice = BigDecimal.ZERO;
+            for (int i = 0; i < current.size(); i++) {
+                MarketCatalogItem c = current.get(i);
+                if (!requiresWholeShare(c)) continue;
+                BigDecimal priceTarget = fxRateService.convertWithRate(c.price(), c.moeda(), targetCurrency, usdBrl);
+                BigDecimal w = weightFn.apply(c).max(BigDecimal.ONE);
+                BigDecimal estAmount = sumW.signum() > 0
+                        ? totalValue.multiply(w).divide(sumW, 2, RoundingMode.HALF_UP)
+                        : BigDecimal.ZERO;
+                if (priceTarget.signum() > 0 && estAmount.compareTo(priceTarget) < 0) {
+                    if (priceTarget.compareTo(worstPrice) > 0) {
+                        worstPrice = priceTarget;
+                        worstIdx = i;
+                    }
+                }
+            }
+            if (worstIdx < 0) {
+                break;
+            }
+            current.remove(worstIdx);
+        }
+        return current;
+    }
+
     private AporteItem buildAporteItem(
             MarketCatalogItem c, BigDecimal amountTarget, double sharePct, String targetCurrency, BigDecimal usdBrl
     ) {
-        BigDecimal priceTarget = fxRateService.convertWithRate(c.price(), c.moeda(), targetCurrency, usdBrl);
-        int cotas = priceTarget.signum() > 0
-                ? amountTarget.divide(priceTarget, 0, RoundingMode.DOWN).intValue() : 0;
+        BigDecimal precoNativo = c.price() != null ? c.price().setScale(2, RoundingMode.HALF_UP) : BigDecimal.ZERO;
+        BigDecimal priceTarget = fxRateService.convertWithRate(precoNativo, c.moeda(), targetCurrency, usdBrl);
+        boolean isGlobal = c.tipoAtivo() == TipoAtivo.GLOBAL || "USD".equalsIgnoreCase(c.moeda());
+        boolean isFixedIncome = c.tipoAtivo() == TipoAtivo.RENDA_FIXA
+                || c.tipoAtivo() == TipoAtivo.TESOURO_SELIC
+                || c.tipoAtivo() == TipoAtivo.FUNDO;
+
+        BigDecimal cotasFrac;
+        int cotas;
+        if (priceTarget.signum() > 0) {
+            if (isGlobal) {
+                cotasFrac = amountTarget.divide(priceTarget, 4, RoundingMode.HALF_UP);
+                if (amountTarget.signum() > 0 && cotasFrac.signum() <= 0) {
+                    cotasFrac = new BigDecimal("0.0001");
+                }
+                cotas = cotasFrac.intValue();
+            } else if (isFixedIncome) {
+                cotasFrac = amountTarget.divide(priceTarget, 2, RoundingMode.DOWN);
+                cotas = cotasFrac.intValue();
+            } else {
+                cotas = amountTarget.divide(priceTarget, 0, RoundingMode.DOWN).intValue();
+                cotasFrac = BigDecimal.valueOf(cotas);
+            }
+        } else {
+            cotas = 0;
+            cotasFrac = BigDecimal.ZERO;
+        }
+
+        BigDecimal rawDy = c.dyPct() != null ? c.dyPct() : BigDecimal.ZERO;
+        BigDecimal rawRent = c.rentabilidadeAnualPct() != null ? c.rentabilidadeAnualPct() : BigDecimal.ZERO;
+        BigDecimal safeRent = rawRent.compareTo(BigDecimal.ZERO) > 0
+                ? rawRent
+                : (rawDy.compareTo(BigDecimal.ZERO) > 0 ? rawDy : BigDecimal.ZERO);
+        BigDecimal safeDy = isFixedIncome ? safeRent : rawDy.max(BigDecimal.ZERO);
+
         return new AporteItem(
                 c.ticker(), c.name(), c.tipoAtivo(), c.assetType(), c.sector(),
                 c.inPortfolio(), priceTarget, c.verdict(), c.score(),
-                c.dyPct() != null ? c.dyPct() : BigDecimal.ZERO,
+                safeDy,
                 c.margemSegurancaPct() != null ? c.margemSegurancaPct() : BigDecimal.ZERO,
                 BigDecimal.valueOf(sharePct).setScale(2, RoundingMode.HALF_UP), amountTarget, cotas,
-                c.fonteDados(), c.camposFaltantes(), c.moeda()
+                c.fonteDados(), c.camposFaltantes(), c.moeda(),
+                precoNativo, cotasFrac, safeRent
         );
+    }
+
+    private static AssetType parseGlobalSubClasse(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String norm = raw.trim().toUpperCase(Locale.ROOT);
+        if ("TODOS".equals(norm) || "ALL".equals(norm)) return null;
+        return switch (norm) {
+            case "STOCK_US" -> AssetType.STOCK_US;
+            case "ETF_US" -> AssetType.ETF_US;
+            case "REIT_US" -> AssetType.REIT_US;
+            default -> null;
+        };
     }
 
     private static int verdictRank(Verdict v) {

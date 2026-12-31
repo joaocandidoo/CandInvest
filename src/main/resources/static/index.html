@@ -205,16 +205,22 @@
           </form>
         </section>
 
-        <!-- Parecer Executivo da Carteira -->
-        <section id="ai-explain-box" class="card explain-panel hidden">
-          <div class="section-head">
-            <div>
-              <h2>Parecer Executivo da Carteira</h2>
-              <span id="ai-explain-meta" class="section-hint"></span>
+        <!-- Parecer Executivo da Carteira (Dossie Private Wealth + Exportacao PDF) -->
+        <section id="ai-explain-box" class="exec-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="exec-report-title">
+          <div class="exec-modal-shell">
+            <div class="exec-actions-bar no-print">
+              <div class="exec-actions-left">
+                <span class="exec-actions-badge">DOSSIÊ PRIVATE WEALTH</span>
+                <span id="ai-explain-meta" class="section-hint"></span>
+              </div>
+              <div class="exec-actions-right">
+                <button id="btn-exec-print" type="button" class="gold-btn">Exportar PDF / Imprimir</button>
+                <button id="btn-exec-copy" type="button" class="ghost-btn">Copiar Resumo</button>
+                <button id="btn-close-explain" type="button" class="exec-close-btn" title="Fechar parecer executivo" aria-label="Fechar">×</button>
+              </div>
             </div>
-            <button id="btn-close-explain" type="button" class="ghost-btn">Ocultar</button>
+            <article id="ai-explain-body" class="exec-report-sheet"></article>
           </div>
-          <div id="ai-explain-body" class="explain-body"></div>
         </section>
 
         <!-- VISAO PRINCIPAL ORGANIZADA EM ABAS -->
@@ -223,7 +229,10 @@
             <nav class="main-tabs" id="main-tabs" aria-label="Secoes do painel">
               <button type="button" class="nav-tab active" data-nav-tab="overview">Visão Geral</button>
               <button type="button" class="nav-tab" data-nav-tab="opportunities">
-                Oportunidades <span class="tab-count" id="tab-opp-count">0</span>
+                Mercado B3 <span class="tab-count" id="tab-opp-count">0</span>
+              </button>
+              <button type="button" class="nav-tab" data-nav-tab="global">
+                Global (EUA) <span class="tab-count" id="tab-global-count">0</span>
               </button>
               <button type="button" class="nav-tab" data-nav-tab="portfolio">
                 Minha Carteira <span class="tab-count" id="tab-port-count">0</span>
@@ -232,12 +241,12 @@
             </nav>
 
             <div class="quick-tickers">
-              <span>B3 rápida:</span>
+              <span>Acesso rápido:</span>
               <button type="button" class="chip-btn" data-ticker="ITUB4">ITUB4</button>
               <button type="button" class="chip-btn" data-ticker="PETR4">PETR4</button>
-              <button type="button" class="chip-btn" data-ticker="BBSE3">BBSE3</button>
               <button type="button" class="chip-btn" data-ticker="XPML11">XPML11</button>
-              <button type="button" class="chip-btn" data-ticker="VALE3">VALE3</button>
+              <button type="button" class="chip-btn" data-ticker="AAPL">AAPL</button>
+              <button type="button" class="chip-btn" data-ticker="VOO">VOO</button>
             </div>
           </div>
 
@@ -245,6 +254,18 @@
                ABA 1: VISAO GERAL (100% LARGURA + EVOLUCAO + ROSCA + APORTE)
                ============================================================= -->
           <section id="tab-overview" class="tab-pane">
+            <div class="currency-context-bar">
+              <div class="currency-context-left">
+                <span class="section-hint">Patrimônio consolidado (B3 + Global EUA)</span>
+              </div>
+              <div class="currency-switcher-wrap" data-currency-switcher>
+                <span class="fx-ref-pill tabular" data-fx-ref-label>USD/BRL —</span>
+                <div class="currency-pill-toggle" role="group" aria-label="Moeda de consolidação">
+                  <button type="button" class="currency-pill-btn active" data-set-currency="BRL">R$ BRL</button>
+                  <button type="button" class="currency-pill-btn" data-set-currency="USD">US$ USD</button>
+                </div>
+              </div>
+            </div>
             <div id="alerts-box"></div>
             <div class="kpis" id="kpis"></div>
 
@@ -265,7 +286,9 @@
                     <button type="button" class="chip-btn" data-evo-period="6M">6M</button>
                     <button type="button" class="chip-btn active" data-evo-period="1A">1A</button>
                     <button type="button" class="chip-btn" data-evo-period="2A">2A</button>
-                    <button type="button" class="chip-btn" data-evo-period="MAX">MAX</button>
+                    <button type="button" class="chip-btn" data-evo-period="5A">5A</button>
+                    <button type="button" class="chip-btn" data-evo-period="10A">10A</button>
+                    <button type="button" class="chip-btn" data-evo-period="MAX">MÁX</button>
                   </div>
                 </div>
               </div>
@@ -278,115 +301,60 @@
               </div>
             </div>
 
-            <!-- Linha 2: Rosca Interativa de Alocacao & Vereditos + Simulador de Aporte -->
+            <!-- Linha 2: Rosca Interativa de Alocacao & Vereditos + Card-Atalho Proximo Aporte -->
             <div class="overview-grid">
               <!-- Card Esquerdo: Rosca Interativa + Vereditos -->
               <div class="card" id="allocation-summary-box"></div>
 
-              <!-- Card Direito: Simulador Moderno de Aporte em R$ -->
-              <div class="card">
+              <!-- Card Direito: Atalho Compacto Proximo Aporte -->
+              <div class="card overview-aporte-shortcut-card">
                 <div class="section-head">
                   <div>
-                    <h2 class="card-title">Simulador de Aporte Inteligente</h2>
-                    <span class="section-hint">Distribuição DCA em ativos aprovados (COMPRAR) alinhados às suas metas</span>
+                    <h2 class="card-title">Próximo Aporte</h2>
+                    <span class="section-hint">Atalho rápido para o Simulador de Aporte Inteligente</span>
                   </div>
                 </div>
 
-                <div class="aporte-widget">
+                <div class="overview-aporte-body">
                   <div class="currency-field">
                     <span class="currency-prefix">R$</span>
                     <input
-                      id="aporte-masked-input"
+                      id="overview-aporte-input"
                       class="currency-input"
                       type="text"
                       inputmode="numeric"
                       value="1.000,00"
-                      aria-label="Valor do aporte em Reais"
+                      aria-label="Valor rápido do próximo aporte em Reais"
                       autocomplete="off"
                     />
                   </div>
 
-                  <div class="shortcut-row" id="aporte-shortcuts">
-                    <button type="button" class="amount-pill" data-aporte-cents="20000">R$ 200</button>
-                    <button type="button" class="amount-pill" data-aporte-cents="50000">R$ 500</button>
-                    <button type="button" class="amount-pill active" data-aporte-cents="100000">R$ 1.000</button>
-                    <button type="button" class="amount-pill" data-aporte-cents="200000">R$ 2.000</button>
-                    <button type="button" class="amount-pill" data-aporte-cents="500000">R$ 5.000</button>
+                  <div class="shortcut-row" id="overview-aporte-shortcuts">
+                    <button type="button" class="amount-pill" data-overview-aporte-cents="50000">R$ 500</button>
+                    <button type="button" class="amount-pill active" data-overview-aporte-cents="100000">R$ 1.000</button>
+                    <button type="button" class="amount-pill" data-overview-aporte-cents="200000">R$ 2.000</button>
                   </div>
 
-                  <div class="aporte-filters" id="aporte-filters">
-                    <div class="aporte-filter-group">
-                      <span class="aporte-filter-label">Classe</span>
-                      <div class="aporte-type-chips" id="aporte-type-chips">
-                        <button type="button" class="chip-btn active" data-aporte-tipo="TODOS">Todos</button>
-                        <button type="button" class="chip-btn" data-aporte-tipo="ACAO">Ações</button>
-                        <button type="button" class="chip-btn" data-aporte-tipo="FII">FIIs</button>
-                        <button type="button" class="chip-btn" data-aporte-tipo="ETF">ETFs</button>
-                        <button type="button" class="chip-btn" data-aporte-tipo="BDR">BDRs</button>
-                        <button type="button" class="chip-btn" data-aporte-tipo="GLOBAL">Global</button>
-                        <button type="button" class="chip-btn" data-aporte-tipo="TESOURO_SELIC">Tesouro / Selic</button>
-                        <button type="button" class="chip-btn" data-aporte-tipo="RENDA_FIXA">Renda Fixa</button>
-                        <button type="button" class="chip-btn" data-aporte-tipo="FUNDO">Fundos</button>
-                      </div>
-                    </div>
-
-                    <div class="aporte-selects-row aporte-selects-3">
-                      <label class="aporte-select-field">
-                        <span>Modo de Alocação</span>
-                        <select id="aporte-modo-alocacao" class="field-select">
-                          <option value="HIBRIDO" selected>Híbrido (Metas + Tese)</option>
-                          <option value="METAS_USUARIO">Metas do Usuário</option>
-                          <option value="TESE_AUTO">Tese Automática</option>
-                        </select>
-                      </label>
-                      <label class="aporte-select-field">
-                        <span>Qtd. opções</span>
-                        <select id="aporte-qtd-opcoes" class="field-select">
-                          <option value="3">3</option>
-                          <option value="5" selected>5</option>
-                          <option value="8">8</option>
-                          <option value="0">Todas</option>
-                        </select>
-                      </label>
-                      <label class="aporte-select-field">
-                        <span>Ordenar por</span>
-                        <select id="aporte-ordenar-por" class="field-select">
-                          <option value="SCORE" selected>Score</option>
-                          <option value="MARGEM_SEGURANCA">Margem de Segurança</option>
-                          <option value="DY">DY</option>
-                        </select>
-                      </label>
-                    </div>
-
-                    <div class="aporte-toggles-row">
-                      <label class="aporte-toggle">
-                        <input type="checkbox" id="aporte-incluir-fora" checked />
-                        <span>Incluir oportunidades fora da carteira</span>
-                      </label>
-                      <label class="aporte-toggle">
-                        <input type="checkbox" id="aporte-apenas-comprar" checked />
-                        <span>Apenas selo COMPRAR</span>
-                      </label>
-                    </div>
+                  <div class="overview-aporte-mode-line">
+                    <span class="overview-aporte-mode-dot"></span>
+                    <span>Modo ativo: <strong id="overview-aporte-mode-summary">Híbrido · Metas + Tese</strong></span>
                   </div>
 
-                  <button id="btn-refresh" class="gold-btn" type="button" style="width: 100%;">Simular Aporte</button>
-
-                  <div id="aporte-aviso-banner" class="aporte-aviso hidden"></div>
-                  <div id="aporte-summary-meta" class="aporte-summary-meta hidden"></div>
-                  <div id="aporte-preview-list" class="aporte-preview-list"></div>
+                  <button id="btn-overview-goto-aporte" class="gold-btn" type="button" style="width: 100%;">
+                    Simular Aporte Completo →
+                  </button>
                 </div>
               </div>
             </div>
           </section>
 
           <!-- =============================================================
-               ABA 2: EXPLORADOR DE MERCADO & OPORTUNIDADES
+               ABA 2: MERCADO B3 (APENAS R$ B3 + TESOURO / RENDA FIXA)
                ============================================================= -->
           <section id="tab-opportunities" class="tab-pane hidden">
             <div class="section-head">
               <div class="live-title-group">
-                <h2>Explorador de Mercado &amp; Oportunidades</h2>
+                <h2>Mercado B3 &amp; Renda Fixa (R$)</h2>
                 <span class="live-pill" id="live-clock-pill">● Carregando catálogo B3...</span>
               </div>
               <div class="top-actions">
@@ -453,7 +421,6 @@
                   <button type="button" class="chip-btn" data-opp-class="FII">FIIs <span class="chip-count" data-class-count="FII">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="ETF">ETFs <span class="chip-count" data-class-count="ETF">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="BDR">BDRs <span class="chip-count" data-class-count="BDR">0</span></button>
-                  <button type="button" class="chip-btn" data-opp-class="GLOBAL">Global <span class="chip-count" data-class-count="GLOBAL">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="TESOURO_SELIC">Tesouro / Selic <span class="chip-count" data-class-count="TESOURO_SELIC">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="RENDA_FIXA">Renda Fixa <span class="chip-count" data-class-count="RENDA_FIXA">0</span></button>
                   <button type="button" class="chip-btn" data-opp-class="FUNDO">Fundos <span class="chip-count" data-class-count="FUNDO">0</span></button>
@@ -486,9 +453,9 @@
                     <th>Classe</th>
                     <th>Setor</th>
                     <th class="num">Preço / Taxa</th>
-                    <th class="num">DY (12m)</th>
-                    <th class="num">Teto Tese</th>
-                    <th class="num">Margem</th>
+                    <th class="num">DY (12m)<button type="button" class="bm-tip" data-bm-key="dy" aria-label="O que é DY?">?</button></th>
+                    <th class="num">Teto Tese<button type="button" class="bm-tip" data-bm-key="tetoBarsi" aria-label="O que é Teto Barsi?">?</button></th>
+                    <th class="num">Margem<button type="button" class="bm-tip" data-bm-key="margem" aria-label="O que é Margem de Segurança?">?</button></th>
                     <th class="num">Score</th>
                     <th>Veredito</th>
                   </tr>
@@ -505,6 +472,126 @@
           </section>
 
           <!-- =============================================================
+               ABA 2B: MERCADO GLOBAL (EUA) — 100% EM DOLAR (US$)
+               ============================================================= -->
+          <section id="tab-global" class="tab-pane hidden">
+            <div class="section-head">
+              <div class="live-title-group">
+                <h2>Mercado Global (EUA · US$)</h2>
+                <span class="live-pill global-live-pill" id="global-status-pill">● Carregando mercado EUA...</span>
+              </div>
+              <div class="global-macro-pills" id="global-macro-bar">
+                <span class="macro-pill tabular" id="global-fx-pill">Dólar USD/BRL: <strong>—</strong></span>
+                <span class="macro-pill tabular" id="global-t10y-pill">US Treasury 10Y<button type="button" class="bm-tip" data-bm-key="treasury10y" aria-label="O que é US Treasury 10Y?">?</button>: <strong>4,20% a.a.</strong></span>
+                <span class="macro-pill tabular" id="global-total-pill"><strong>0</strong> ativos globais</span>
+              </div>
+            </div>
+
+            <!-- Barra de Filtros do Mercado Global -->
+            <div class="card opp-filter-bar" id="global-filter-bar">
+              <div class="opp-filter-top">
+                <div class="opp-search-wrap">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7c8794" stroke-width="2">
+                    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                  </svg>
+                  <input
+                    id="global-search-input"
+                    type="text"
+                    placeholder="Buscar ativo americano por ticker ou nome (ex: AAPL, NVDA, VOO, SCHD, O, VICI)..."
+                    autocomplete="off"
+                  />
+                  <button type="button" id="global-search-clear" class="opp-clear-btn hidden" title="Limpar busca">✕</button>
+                </div>
+
+                <div class="opp-selects-group">
+                  <label class="opp-inline-field">
+                    <span>Setor</span>
+                    <select id="global-sector-select" class="field-select">
+                      <option value="">Todos os setores</option>
+                    </select>
+                  </label>
+
+                  <label class="opp-inline-field">
+                    <span>Ordenar por</span>
+                    <select id="global-sort-select" class="field-select">
+                      <option value="SCORE" selected>Nota / Score</option>
+                      <option value="DY">DY (USD)</option>
+                      <option value="PL">Menor P/L</option>
+                      <option value="ROE">Maior ROE</option>
+                      <option value="PVP">Menor P/VP</option>
+                      <option value="LIQUIDEZ">Liquidez (USD)</option>
+                      <option value="COTACAO">Cotação (US$)</option>
+                    </select>
+                  </label>
+
+                  <label class="opp-inline-field">
+                    <span>Por página</span>
+                    <select id="global-limit-select" class="field-select">
+                      <option value="20" selected>20</option>
+                      <option value="50">50</option>
+                      <option value="100">100</option>
+                      <option value="0">Todos</option>
+                    </select>
+                  </label>
+                </div>
+              </div>
+
+              <div class="opp-chips-row">
+                <span class="opp-filter-label">Filtro:</span>
+                <div class="opp-chips-group" id="global-quick-chips">
+                  <button type="button" class="chip-btn active" data-global-quick="TODOS">Todos <span class="chip-count" data-global-count="TODOS">0</span></button>
+                  <button type="button" class="chip-btn" data-global-quick="STOCK_US">Stocks (EUA) <span class="chip-count" data-global-count="STOCK_US">0</span></button>
+                  <button type="button" class="chip-btn" data-global-quick="ETF_US">ETFs <span class="chip-count" data-global-count="ETF_US">0</span></button>
+                  <button type="button" class="chip-btn" data-global-quick="REIT_US">REITs <span class="chip-count" data-global-count="REIT_US">0</span></button>
+                  <button type="button" class="chip-btn" data-global-quick="TAG:DIVIDENDOS_USD">Dividendos USD <span class="chip-count" data-global-count="TAG:DIVIDENDOS_USD">0</span></button>
+                  <button type="button" class="chip-btn" data-global-quick="TAG:BIG_TECH">Big Tech / IA <span class="chip-count" data-global-count="TAG:BIG_TECH">0</span></button>
+                </div>
+              </div>
+
+              <div class="opp-chips-row">
+                <span class="opp-filter-label">Veredito:</span>
+                <div class="opp-chips-group" id="global-verdict-chips">
+                  <button type="button" class="chip-btn active" data-global-verdict="TODOS">Todos <span class="chip-count" data-global-vcount="TODOS">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-COMPRAR" data-global-verdict="COMPRAR">COMPRAR <span class="chip-count" data-global-vcount="COMPRAR">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-AGUARDAR" data-global-verdict="AGUARDAR">AGUARDAR <span class="chip-count" data-global-vcount="AGUARDAR">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-CARO" data-global-verdict="CARO">CARO <span class="chip-count" data-global-vcount="CARO">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-EVITAR" data-global-verdict="EVITAR">EVITAR <span class="chip-count" data-global-vcount="EVITAR">0</span></button>
+                  <button type="button" class="chip-btn verdict-chip-INCONCLUSIVO" data-global-verdict="INCONCLUSIVO">INCONCLUSIVO <span class="chip-count" data-global-vcount="INCONCLUSIVO">0</span></button>
+                </div>
+              </div>
+            </div>
+
+            <div class="opp-results-meta" id="global-results-meta">
+              <span id="global-results-summary">Carregando ativos globais em USD...</span>
+              <span id="global-thesis-note" class="tabular">Tese Global USD · Sem Teto Barsi 6% · Referência US Treasury 10Y</span>
+            </div>
+
+            <div class="table-wrap" id="global-table-wrap">
+              <table class="opp-table global-table">
+                <thead>
+                  <tr>
+                    <th>Ativo / Nome</th>
+                    <th>Sub-classe &amp; Setor</th>
+                    <th class="num">Cotação (US$)</th>
+                    <th class="num">DY (USD)<button type="button" class="bm-tip" data-bm-key="dy" aria-label="O que é DY?">?</button></th>
+                    <th class="num">P/L<button type="button" class="bm-tip" data-bm-key="pl" aria-label="O que é P/L?">?</button></th>
+                    <th class="num">ROE<button type="button" class="bm-tip" data-bm-key="roe" aria-label="O que é ROE?">?</button></th>
+                    <th class="num">Score</th>
+                    <th>Veredito</th>
+                  </tr>
+                </thead>
+                <tbody id="global-body"></tbody>
+              </table>
+            </div>
+
+            <div class="opp-pagination hidden" id="global-pagination">
+              <button type="button" class="ghost-btn" id="global-prev-page">← Anterior</button>
+              <span class="opp-page-info tabular" id="global-page-info">Página 1 de 1</span>
+              <button type="button" class="ghost-btn" id="global-next-page">Próxima →</button>
+            </div>
+          </section>
+
+          <!-- =============================================================
                ABA 3: MINHA CARTEIRA (7 SUB-ABAS RICAS)
                ============================================================= -->
           <section id="tab-portfolio" class="tab-pane hidden">
@@ -514,6 +601,13 @@
                 <span class="section-hint" id="portfolio-aporte-hint">Gestão patrimonial, proventos, rentabilidade, metas e imposto de renda</span>
               </div>
               <div class="top-actions">
+                <div class="currency-switcher-wrap" data-currency-switcher>
+                  <span class="fx-ref-pill tabular" data-fx-ref-label>USD/BRL —</span>
+                  <div class="currency-pill-toggle" role="group" aria-label="Moeda de consolidação da carteira">
+                    <button type="button" class="currency-pill-btn active" data-set-currency="BRL">R$ BRL</button>
+                    <button type="button" class="currency-pill-btn" data-set-currency="USD">US$ USD</button>
+                  </div>
+                </div>
                 <label class="ghost-btn file-label" title="Extrair indicadores fundamentalistas de relatório PDF">
                   Ler Relatório PDF
                   <input id="pdf-file" type="file" accept=".pdf,application/pdf" class="hidden" />
@@ -530,6 +624,7 @@
               <button type="button" class="sub-tab" data-port-subtab="proventos">Proventos</button>
               <button type="button" class="sub-tab" data-port-subtab="rentabilidade">Rentabilidade</button>
               <button type="button" class="sub-tab" data-port-subtab="metas">Alocação &amp; Metas</button>
+              <button type="button" class="sub-tab" data-port-subtab="aporte">Aporte Inteligente</button>
               <button type="button" class="sub-tab" data-port-subtab="ir">Imposto de Renda</button>
               <button type="button" class="sub-tab" data-port-subtab="atividade">Atividade</button>
             </nav>
@@ -629,8 +724,8 @@
                       <th class="num">PM (RFB)</th>
                       <th class="num">Atual</th>
                       <th class="num">Posição / Peso</th>
-                      <th class="num">Teto Tese</th>
-                      <th class="num">Margem / Spread</th>
+                      <th class="num">Teto Tese<button type="button" class="bm-tip" data-bm-key="tetoBarsi" aria-label="O que é Teto Barsi?">?</button></th>
+                      <th class="num">Margem / Spread<button type="button" class="bm-tip" data-bm-key="margem" aria-label="O que é Margem de Segurança?">?</button></th>
                       <th class="num">Nota</th>
                       <th>Veredito</th>
                       <th class="num">Ações</th>
@@ -660,7 +755,14 @@
                   <div class="section-head">
                     <div>
                       <h3 class="card-title">Histórico de Proventos Recebidos</h3>
-                      <span class="section-hint">Evolução mensal em R$ nos últimos 12 meses</span>
+                      <span class="section-hint" id="proventos-history-hint">Evolução de proventos recebidos em R$</span>
+                    </div>
+                    <div class="period-pills" id="proventos-period-pills">
+                      <button type="button" class="chip-btn active" data-proventos-period="1A">1A</button>
+                      <button type="button" class="chip-btn" data-proventos-period="2A">2A</button>
+                      <button type="button" class="chip-btn" data-proventos-period="5A">5A</button>
+                      <button type="button" class="chip-btn" data-proventos-period="10A">10A</button>
+                      <button type="button" class="chip-btn" data-proventos-period="MAX">MÁX</button>
                     </div>
                   </div>
                   <div class="chart-container" id="proventos-history-chart">
@@ -707,7 +809,9 @@
                   <button type="button" class="chip-btn" data-evo-period="6M">6M</button>
                   <button type="button" class="chip-btn active" data-evo-period="1A">1A</button>
                   <button type="button" class="chip-btn" data-evo-period="2A">2A</button>
-                  <button type="button" class="chip-btn" data-evo-period="MAX">MAX</button>
+                  <button type="button" class="chip-btn" data-evo-period="5A">5A</button>
+                  <button type="button" class="chip-btn" data-evo-period="10A">10A</button>
+                  <button type="button" class="chip-btn" data-evo-period="MAX">MÁX</button>
                 </div>
               </div>
 
@@ -793,6 +897,118 @@
               </div>
             </div>
 
+            <!-- SUB-ABA 3.5b: APORTE INTELIGENTE (100% LARGURA) -->
+            <div id="port-pane-aporte" class="port-subpane hidden">
+              <div class="card aporte-full-card">
+                <div class="section-head">
+                  <div>
+                    <h3 class="card-title">Simulador de Aporte Inteligente</h3>
+                    <span class="section-hint">Distribuição DCA em ativos aprovados (COMPRAR) alinhados às suas metas de alocação</span>
+                  </div>
+                </div>
+
+                <div class="aporte-full-toolbar">
+                  <div class="aporte-top-row">
+                    <div class="aporte-amount-col">
+                      <div class="currency-field">
+                        <span class="currency-prefix">R$</span>
+                        <input
+                          id="aporte-masked-input"
+                          class="currency-input"
+                          type="text"
+                          inputmode="numeric"
+                          value="1.000,00"
+                          aria-label="Valor do aporte em Reais"
+                          autocomplete="off"
+                        />
+                      </div>
+                      <div class="shortcut-row" id="aporte-shortcuts">
+                        <button type="button" class="amount-pill" data-aporte-cents="20000">R$ 200</button>
+                        <button type="button" class="amount-pill" data-aporte-cents="50000">R$ 500</button>
+                        <button type="button" class="amount-pill active" data-aporte-cents="100000">R$ 1.000</button>
+                        <button type="button" class="amount-pill" data-aporte-cents="200000">R$ 2.000</button>
+                        <button type="button" class="amount-pill" data-aporte-cents="500000">R$ 5.000</button>
+                      </div>
+                    </div>
+
+                    <div class="aporte-selects-row aporte-selects-3">
+                      <label class="aporte-select-field">
+                        <span>Modo de Alocação</span>
+                        <select id="aporte-modo-alocacao" class="field-select">
+                          <option value="HIBRIDO" selected>Híbrido (Metas + Tese)</option>
+                          <option value="METAS_USUARIO">Metas do Usuário</option>
+                          <option value="TESE_AUTO">Tese Automática</option>
+                        </select>
+                      </label>
+                      <label class="aporte-select-field">
+                        <span>Qtd. opções</span>
+                        <select id="aporte-qtd-opcoes" class="field-select">
+                          <option value="3">3</option>
+                          <option value="5" selected>5</option>
+                          <option value="8">8</option>
+                          <option value="0">Todas</option>
+                        </select>
+                      </label>
+                      <label class="aporte-select-field">
+                        <span>Ordenar por</span>
+                        <select id="aporte-ordenar-por" class="field-select">
+                          <option value="SCORE" selected>Score</option>
+                          <option value="MARGEM_SEGURANCA">Margem de Segurança</option>
+                          <option value="DY">DY</option>
+                        </select>
+                      </label>
+                    </div>
+
+                    <div class="aporte-submit-col">
+                      <button id="btn-refresh" class="gold-btn aporte-submit-btn" type="button">Simular Aporte</button>
+                    </div>
+                  </div>
+
+                  <div class="aporte-bottom-controls">
+                    <div class="aporte-filter-group">
+                      <span class="aporte-filter-label">Classe</span>
+                      <div class="aporte-type-chips" id="aporte-type-chips">
+                        <button type="button" class="chip-btn active" data-aporte-tipo="TODOS">Todos</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="ACAO">Ações</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="FII">FIIs</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="ETF">ETFs</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="BDR">BDRs</button>
+                        <button type="button" class="chip-btn chip-btn-global" data-aporte-tipo="GLOBAL">Global (EUA)</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="TESOURO_SELIC">Tesouro / Selic</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="RENDA_FIXA">Renda Fixa</button>
+                        <button type="button" class="chip-btn" data-aporte-tipo="FUNDO">Fundos</button>
+                      </div>
+                    </div>
+
+                    <div id="aporte-global-subfilters" class="aporte-subfilter-row hidden">
+                      <span class="aporte-filter-label">Sub-classe EUA</span>
+                      <div class="aporte-type-chips">
+                        <button type="button" class="chip-btn chip-btn-sub active" data-aporte-subclasse="TODOS">Todos Globais</button>
+                        <button type="button" class="chip-btn chip-btn-sub" data-aporte-subclasse="STOCK_US">Stocks EUA</button>
+                        <button type="button" class="chip-btn chip-btn-sub" data-aporte-subclasse="ETF_US">ETFs EUA</button>
+                        <button type="button" class="chip-btn chip-btn-sub" data-aporte-subclasse="REIT_US">REITs</button>
+                      </div>
+                    </div>
+
+                    <div class="aporte-toggles-row">
+                      <label class="aporte-toggle">
+                        <input type="checkbox" id="aporte-incluir-fora" checked />
+                        <span>Incluir oportunidades fora da carteira</span>
+                      </label>
+                      <label class="aporte-toggle">
+                        <input type="checkbox" id="aporte-apenas-comprar" checked />
+                        <span>Apenas selo COMPRAR</span>
+                      </label>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="aporte-aviso-banner" class="aporte-aviso hidden"></div>
+                <div id="aporte-summary-meta" class="aporte-summary-meta hidden"></div>
+                <div id="aporte-preview-list" class="aporte-results-grid"></div>
+              </div>
+            </div>
+
             <!-- SUB-ABA 3.6: IMPOSTO DE RENDA -->
             <div id="port-pane-ir" class="port-subpane hidden">
               <div class="section-head">
@@ -827,13 +1043,12 @@
                   <table>
                     <thead>
                       <tr>
-                        <th>Mês</th>
-                        <th>Modalidade</th>
-                        <th class="num">Total Vendas</th>
+                        <th>Classe</th>
+                        <th class="num">Vendas (R$)</th>
                         <th class="num">Lucro / Prejuízo</th>
-                        <th class="num">Prejuízo Comp.</th>
-                        <th>Status Fiscal</th>
-                        <th class="num">IR / DARF</th>
+                        <th class="num">Alíquota (%)</th>
+                        <th class="num">Imposto Estimado</th>
+                        <th>Status</th>
                       </tr>
                     </thead>
                     <tbody id="ir-monthly-body"></tbody>
@@ -956,6 +1171,160 @@
     </div>
 
     <!-- =====================================================================
+         CENTRAL EDUCATIVA FORA DO PAINEL: BOTAO FLUTUANTE GUIA + DRAWER
+         ===================================================================== -->
+    <button
+      type="button"
+      id="guide-fab"
+      class="guide-fab"
+      aria-label="Abrir Guia e Modo Iniciante"
+      aria-expanded="false"
+      title="Guia de Indicadores, Regras da Tese e Modo Iniciante"
+    >
+      <span class="guide-fab-icon" aria-hidden="true">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path>
+          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"></path>
+        </svg>
+      </span>
+      <span class="guide-fab-label">Guia</span>
+      <span class="guide-fab-bm-dot hidden" id="guide-fab-bm-dot" title="Modo Iniciante ativo"></span>
+    </button>
+
+    <div id="guide-backdrop" class="guide-backdrop hidden"></div>
+
+    <aside
+      id="guide-drawer"
+      class="guide-drawer hidden"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="guide-drawer-title"
+    >
+      <div class="guide-header">
+        <div>
+          <h2 id="guide-drawer-title">Guia CandInvest</h2>
+          <span class="section-hint">Referência rápida sem poluir seu painel</span>
+        </div>
+        <button type="button" id="btn-close-guide" class="ze-close-btn" aria-label="Fechar Guia" title="Fechar (Esc)">×</button>
+      </div>
+
+      <div class="guide-beginner-box">
+        <div class="guide-beginner-text">
+          <strong>Modo Iniciante</strong>
+          <span>Ativa pequenos ícones <code>?</code> explicativos nos principais KPIs e indicadores do painel.</span>
+        </div>
+        <label class="switch-toggle" aria-label="Ativar Modo Iniciante">
+          <input type="checkbox" id="beginner-mode-toggle" />
+          <span class="switch-track"></span>
+        </label>
+      </div>
+
+      <nav class="guide-tabs" role="tablist" aria-label="Seções do Guia">
+        <button type="button" class="guide-tab active" data-guide-tab="indicadores">Indicadores</button>
+        <button type="button" class="guide-tab" data-guide-tab="regras">Regras da Tese</button>
+        <button type="button" class="guide-tab" data-guide-tab="fontes">Fontes &amp; Limites</button>
+      </nav>
+
+      <div class="guide-body">
+        <!-- ABA 1: INDICADORES -->
+        <div id="guide-pane-indicadores" class="guide-pane">
+          <div class="guide-list">
+            <div class="guide-item">
+              <strong>DY (Dividend Yield)</strong>
+              <p>Percentual de proventos pagos nos últimos 12 meses dividido pela cotação atual. Mede o fluxo de renda gerado pelo preço pago hoje.</p>
+            </div>
+            <div class="guide-item">
+              <strong>P/L (Preço / Lucro)</strong>
+              <p>Quantos anos de lucro atual estão embutidos no preço da ação. Útil para comparar valuation relativo entre empresas lucrativas do mesmo setor.</p>
+            </div>
+            <div class="guide-item">
+              <strong>P/VP (Preço / Valor Patrimonial)</strong>
+              <p>Relação entre o preço de mercado e o patrimônio líquido por cota. Crucial em FIIs e REITs: abaixo de 1,00x indica desconto patrimonial.</p>
+            </div>
+            <div class="guide-item">
+              <strong>ROE (Return on Equity)</strong>
+              <p>Lucro líquido sobre patrimônio líquido. Mede a eficiência da gestão em rentabilizar o capital próprio (piso de qualidade B3 ≥ 12%; ideal ≥ 15%).</p>
+            </div>
+            <div class="guide-item">
+              <strong>Dív. Líq. / EBITDA</strong>
+              <p>Quantos anos de geração operacional de caixa seriam necessários para quitar a dívida líquida. Acima de 3,5x ativa bloqueio em ações não financeiras.</p>
+            </div>
+            <div class="guide-item">
+              <strong>Teto Barsi (6%)</strong>
+              <p>Preço máximo para obter ao menos 6% ao ano em dividendos (<code>DPA médio / 0,06</code>). Usado apenas em renda passiva BR — nunca em ações/ETFs dos EUA.</p>
+            </div>
+            <div class="guide-item">
+              <strong>Número de Graham</strong>
+              <p>Valor intrínseco clássico de Benjamin Graham: <code>√(22,5 × LPA × VPA)</code>. Exige lucro e patrimônio positivos; serve como trava conservadora em ações BR.</p>
+            </div>
+            <div class="guide-item">
+              <strong>Margem de Segurança</strong>
+              <p>Desconto percentual da cotação atual frente ao preço-teto conservador. Na tese B3, exige-se margem ≥ 15% (ideal ≥ 20%) para liberar <code>COMPRAR</code>.</p>
+            </div>
+            <div class="guide-item">
+              <strong>Yield on Cost (YoC)</strong>
+              <p>Proventos recebidos em 12 meses divididos pelo seu Preço Médio pago. Mostra o rendimento real sobre o capital que você efetivamente desembolsou.</p>
+            </div>
+            <div class="guide-item">
+              <strong>Índice HHI (Herfindahl-Hirschman)</strong>
+              <p>Mede concentração da carteira (soma dos pesos ao quadrado). Quanto menor o HHI, maior o número efetivo de ativos (<code>1 / HHI</code>) e melhor a diversificação.</p>
+            </div>
+            <div class="guide-item">
+              <strong>Isentômetro (R$ 20k)</strong>
+              <p>Monitora o total mensal de vendas de Ações B3 em swing trade. Vendas ≤ R$ 20.000/mês têm isenção de IR sobre o lucro; acima disso, alíquota de 15% (FIIs: 20% sem isenção).</p>
+            </div>
+            <div class="guide-item">
+              <strong>US Treasury 10Y</strong>
+              <p>Taxa anual dos títulos do Tesouro Americano de 10 anos (~4,20% a.a.). É o custo de oportunidade livre de risco em dólar para avaliar REITs e dividendos nos EUA.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- ABA 2: REGRAS DA TESE (B3 VS. GLOBAL) -->
+        <div id="guide-pane-regras" class="guide-pane hidden">
+          <div class="guide-rule-card">
+            <span class="tipo-tag">Mercado B3 · Ações BR</span>
+            <p>Ordem estrita: <strong>1) Bloqueios de Munger</strong> (Dív./EBITDA &gt; 3,5x exceto bancos, prejuízo recorrente, payout &gt; 100%); <strong>2) Qualidade</strong> (ROE ≥ 12%); <strong>3) Valuation Dual</strong> (Bazin 6% + NTN-B longa + Graham). Nota ≥ 70 e margem ≥ 15% liberam <code>COMPRAR</code>.</p>
+          </div>
+          <div class="guide-rule-card">
+            <span class="tipo-tag">Mercado B3 · FIIs</span>
+            <p>Avaliados por <strong>P/VP</strong> (≤ 1,05x tijolo; ≤ 1,02x papel), <strong>Spread sobre NTN-B</strong> (≥ +2,0 p.p.), liquidez diária ≥ R$ 1 mi, vacância ≤ 15% e concentração de inquilino ≤ 30%.</p>
+          </div>
+          <div class="guide-rule-card">
+            <span class="tipo-tag">Renda Fixa &amp; Tesouro</span>
+            <p>Tesouro Direto, CDBs, LCIs/LCAs e Fundos DI são avaliados pela rentabilidade líquida anual (após IR regressivo quando aplicável) frente ao CDI e ao IPCA oficiais do BCB.</p>
+          </div>
+          <div class="guide-rule-card">
+            <span class="tipo-tag global-tag">Mercado Global · EUA (US$)</span>
+            <p><strong>Nunca aplica Teto Barsi 6%.</strong> <strong>Stocks EUA</strong> são avaliadas por P/L, ROE, endividamento e qualidade/crescimento em dólar; <strong>REITs</strong> por P/VP, alavancagem e spread de DY (USD) sobre o <strong>US Treasury 10Y</strong>; <strong>ETFs</strong> por diversificação, categoria, liquidez institucional e yield.</p>
+          </div>
+          <div class="guide-rule-card guide-rule-warn">
+            <span class="badge INCONCLUSIVO">Por que INCONCLUSIVO?</span>
+            <p>O CandInvest <strong>nunca inventa dados faltantes</strong>. Se a fonte externa não retornar LPA, VPA, ROE, Dív./EBITDA ou dividendos obrigatórios para a classe, o pilar recebe 0 pontos e o selo <code>COMPRAR</code> é bloqueado automaticamente até haver dados completos.</p>
+          </div>
+        </div>
+
+        <!-- ABA 3: FONTES & LIMITACOES -->
+        <div id="guide-pane-fontes" class="guide-pane hidden">
+          <div class="guide-rule-card">
+            <strong>Provedores de Dados &amp; Cache SQLite</strong>
+            <ul class="guide-bullets">
+              <li><strong>Fundamentus &amp; Brapi:</strong> cotações e indicadores fundamentalistas de Ações, FIIs, ETFs e BDRs da B3.</li>
+              <li><strong>Yahoo Finance &amp; Universo Global Curado:</strong> séries históricas (até 10A/MÁX), proventos e ativos líquidos dos EUA em USD.</li>
+              <li><strong>Banco Central (BCB SGS &amp; PTAX):</strong> Selic, CDI, IPCA 12m e cotação oficial USD/BRL PTAX.</li>
+              <li><strong>Tesouro Direto / NTN-B:</strong> referência real longa parametrizada em <code>tese.yml</code>.</li>
+            </ul>
+          </div>
+          <div class="guide-rule-card guide-rule-warn">
+            <strong>Aviso Fiscal &amp; Responsabilidade</strong>
+            <p>O cálculo de Preço Médio, Isentômetro (R$ 20k) e DARF 6015 é uma <strong>estimativa auxiliar educacional</strong> baseada nos lançamentos cadastrados. Para apuração oficial e pagamento de imposto, confira sempre suas <strong>notas de corretagem</strong>, informes de rendimentos e o sistema <strong>ReVar</strong> da B3/Receita Federal.</p>
+            <p style="margin-top:8px;">As notas e vereditos do CandInvest refletem regras quantitativas de estudo técnico e <strong>não constituem recomendação individual de investimento</strong>.</p>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- =====================================================================
          WIDGET FLUTUANTE RETRATIL: ZE IA (FAB + PAINEL DE CHAT)
          ===================================================================== -->
     <button
@@ -1052,38 +1421,42 @@
       <div id="modal-pane-quick">
         <form id="quick-add-form" novalidate>
           <div class="batch-form-grid">
-            <div class="field-group autocomplete-field">
-              <label for="qa-ticker">Ativo (B3 ou Global)</label>
-              <input
-                id="qa-ticker"
-                class="field-input"
-                type="text"
-                placeholder="Digite ticker ou nome (ex: ITUB4, MXRF11, AAPL)..."
-                maxlength="24"
-                autocomplete="off"
-              />
-              <div id="qa-autocomplete-list" class="autocomplete-dropdown hidden" role="listbox"></div>
-            </div>
-
-            <div class="field-group">
-              <label for="qa-quantity">Quantidade</label>
-              <input id="qa-quantity" class="field-input tabular" type="text" inputmode="decimal" placeholder="Ex: 100" autocomplete="off" />
-            </div>
-
-            <div class="field-group">
-              <label for="qa-avg-price">Preço Médio (<span id="qa-currency-label">R$</span>)</label>
-              <div class="currency-field" style="padding: 3px 10px;">
-                <span class="currency-prefix" id="qa-currency-prefix" style="font-size: 0.82rem;">R$</span>
-                <input id="qa-avg-price" class="currency-input" style="font-size: 0.96rem;" type="text" inputmode="numeric" value="0,00" autocomplete="off" />
+            <div class="batch-form-row batch-form-row-1">
+              <div class="field-group autocomplete-field">
+                <label for="qa-ticker">Ativo (B3 ou Global)</label>
+                <input
+                  id="qa-ticker"
+                  class="field-input"
+                  type="text"
+                  placeholder="Digite ticker ou nome (ex: ITUB4, MXRF11, AAPL)..."
+                  maxlength="24"
+                  autocomplete="off"
+                />
+                <div id="qa-autocomplete-list" class="autocomplete-dropdown hidden" role="listbox"></div>
               </div>
-              <div id="qa-quick-quote-wrap" class="quick-quote-hint hidden">
-                <button type="button" id="btn-use-last-quote" class="quick-quote-link"></button>
+
+              <div class="field-group">
+                <label for="qa-quantity">Quantidade</label>
+                <input id="qa-quantity" class="field-input tabular" type="text" inputmode="decimal" placeholder="Ex: 100" autocomplete="off" />
               </div>
             </div>
 
-            <div class="field-group">
-              <label for="qa-trade-date">Data da Operação <span class="optional-tag">(opcional)</span></label>
-              <input id="qa-trade-date" class="field-input tabular" type="date" />
+            <div class="batch-form-row batch-form-row-2">
+              <div class="field-group">
+                <label for="qa-avg-price">Preço Médio (<span id="qa-currency-label">R$</span>)</label>
+                <div class="currency-field" style="padding: 3px 10px;">
+                  <span class="currency-prefix" id="qa-currency-prefix" style="font-size: 0.82rem;">R$</span>
+                  <input id="qa-avg-price" class="currency-input" style="font-size: 0.96rem;" type="text" inputmode="numeric" value="0,00" autocomplete="off" />
+                </div>
+                <div id="qa-quick-quote-wrap" class="quick-quote-hint hidden">
+                  <button type="button" id="btn-use-last-quote" class="quick-quote-link"></button>
+                </div>
+              </div>
+
+              <div class="field-group">
+                <label for="qa-trade-date">Data da Operação <span class="optional-tag">(opcional)</span></label>
+                <input id="qa-trade-date" class="field-input tabular" type="date" />
+              </div>
             </div>
           </div>
 

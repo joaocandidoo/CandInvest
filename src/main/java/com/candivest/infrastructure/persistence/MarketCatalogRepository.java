@@ -38,12 +38,41 @@ public class MarketCatalogRepository {
         return total == null ? 0 : total;
     }
 
+    public int countByMarket(String mercado) {
+        String m = normalizeMarket(mercado);
+        if ("B3".equals(m)) {
+            Integer total = jdbc.queryForObject("SELECT COUNT(*) FROM market_catalog WHERE tipo_ativo <> 'GLOBAL'", Integer.class);
+            return total == null ? 0 : total;
+        }
+        if ("GLOBAL".equals(m)) {
+            Integer total = jdbc.queryForObject("SELECT COUNT(*) FROM market_catalog WHERE tipo_ativo = 'GLOBAL'", Integer.class);
+            return total == null ? 0 : total;
+        }
+        return count();
+    }
+
     public boolean hasStaleGlobalValuation() {
         Integer stale = jdbc.queryForObject(
                 "SELECT COUNT(*) FROM market_catalog WHERE tipo_ativo = 'GLOBAL' AND (teto_aplicavel IS NOT NULL OR margem_seguranca_pct < -50)",
                 Integer.class
         );
         return stale != null && stale > 0;
+    }
+
+    public boolean hasMissingGlobalTags() {
+        Integer missing = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM market_catalog WHERE tipo_ativo = 'GLOBAL' AND (tags IS NULL OR TRIM(tags) = '')",
+                Integer.class
+        );
+        return missing != null && missing > 0;
+    }
+
+    public boolean hasNegativeFixedIncomeRate() {
+        Integer bad = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM market_catalog WHERE tipo_ativo IN ('RENDA_FIXA', 'TESOURO_SELIC', 'FUNDO') AND (dy_pct < 0 OR rentabilidade_anual_pct < 0)",
+                Integer.class
+        );
+        return bad != null && bad > 0;
     }
 
     public Optional<MarketCatalogItem> findByTicker(String ticker) {
@@ -76,8 +105,8 @@ public class MarketCatalogRepository {
                     ticker, name, tipo_ativo, asset_type, sector, price, pl, pvp, dy_pct, roe_pct,
                     div_liq_ebitda, liquidez_diaria, rentabilidade_anual_pct, teto_aplicavel, teto_barsi6,
                     teto_ajustado_cdi, cdi_pct, margem_seguranca_pct, spread_ntnb_pp, verdict, score,
-                    short_summary, motivo_indisponibilidade, campos_faltantes, fonte_dados, updated_at, moeda
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    short_summary, motivo_indisponibilidade, campos_faltantes, fonte_dados, updated_at, moeda, tags
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(ticker) DO UPDATE SET
                     name = excluded.name,
                     tipo_ativo = excluded.tipo_ativo,
@@ -104,7 +133,8 @@ public class MarketCatalogRepository {
                     campos_faltantes = excluded.campos_faltantes,
                     fonte_dados = excluded.fonte_dados,
                     updated_at = excluded.updated_at,
-                    moeda = excluded.moeda
+                    moeda = excluded.moeda,
+                    tags = excluded.tags
                 """;
         List<MarketCatalogItem> list = new ArrayList<>(items);
         synchronized (writeLock) {
@@ -136,6 +166,10 @@ public class MarketCatalogRepository {
                 ps.setString(25, item.fonteDados());
                 ps.setString(26, item.updatedAt());
                 ps.setString(27, item.moeda());
+                String tagsCsv = item.tags() == null || item.tags().isEmpty()
+                        ? ""
+                        : "," + String.join(",", item.tags()) + ",";
+                ps.setString(28, tagsCsv);
             });
         }
     }
@@ -149,9 +183,27 @@ public class MarketCatalogRepository {
             int limit,
             int offset
     ) {
+        return queryFilteredAdvanced(tipos, null, null, verdicts, setor, busca, ordenarPor, limit, offset);
+    }
+
+    public int countFiltered(Set<TipoAtivo> tipos, Set<Verdict> verdicts, String setor, String busca) {
+        return countFilteredAdvanced(tipos, null, null, verdicts, setor, busca);
+    }
+
+    public List<MarketCatalogItem> queryFilteredAdvanced(
+            Set<TipoAtivo> tipos,
+            Set<AssetType> subClasses,
+            String tag,
+            Set<Verdict> verdicts,
+            String setor,
+            String busca,
+            String ordenarPor,
+            int limit,
+            int offset
+    ) {
         StringBuilder sql = new StringBuilder("SELECT * FROM market_catalog WHERE 1=1");
         List<Object> params = new ArrayList<>();
-        appendWhere(sql, params, tipos, verdicts, setor, busca);
+        appendWhere(sql, params, tipos, subClasses, tag, verdicts, setor, busca);
         sql.append(" ORDER BY ").append(orderByClause(ordenarPor));
         if (limit > 0) {
             sql.append(" LIMIT ? OFFSET ?");
@@ -161,47 +213,118 @@ public class MarketCatalogRepository {
         return jdbc.query(sql.toString(), this::mapRow, params.toArray());
     }
 
-    public int countFiltered(Set<TipoAtivo> tipos, Set<Verdict> verdicts, String setor, String busca) {
+    public int countFilteredAdvanced(
+            Set<TipoAtivo> tipos,
+            Set<AssetType> subClasses,
+            String tag,
+            Set<Verdict> verdicts,
+            String setor,
+            String busca
+    ) {
         StringBuilder sql = new StringBuilder("SELECT COUNT(*) FROM market_catalog WHERE 1=1");
         List<Object> params = new ArrayList<>();
-        appendWhere(sql, params, tipos, verdicts, setor, busca);
+        appendWhere(sql, params, tipos, subClasses, tag, verdicts, setor, busca);
         Integer total = jdbc.queryForObject(sql.toString(), Integer.class, params.toArray());
         return total == null ? 0 : total;
     }
 
     public Map<String, Long> countByTipoAtivo() {
+        return countByTipoAtivoForMarket("TODOS");
+    }
+
+    public Map<String, Long> countByTipoAtivoForMarket(String mercado) {
+        String m = normalizeMarket(mercado);
         Map<String, Long> result = new LinkedHashMap<>();
         for (TipoAtivo t : TipoAtivo.values()) {
+            if ("B3".equals(m) && t == TipoAtivo.GLOBAL) continue;
+            if ("GLOBAL".equals(m) && t != TipoAtivo.GLOBAL) continue;
             result.put(t.name(), 0L);
         }
-        jdbc.query("SELECT tipo_ativo, COUNT(*) AS cnt FROM market_catalog GROUP BY tipo_ativo", rs -> {
-            result.put(rs.getString("tipo_ativo"), rs.getLong("cnt"));
+        String where = marketWhereClause(m);
+        jdbc.query("SELECT tipo_ativo, COUNT(*) AS cnt FROM market_catalog" + where + " GROUP BY tipo_ativo", rs -> {
+            String key = rs.getString("tipo_ativo");
+            if (result.containsKey(key)) {
+                result.put(key, rs.getLong("cnt"));
+            }
         });
         return result;
     }
 
     public Map<String, Long> countByVerdict() {
+        return countByVerdictForMarket("TODOS");
+    }
+
+    public Map<String, Long> countByVerdictForMarket(String mercado) {
         Map<String, Long> result = new LinkedHashMap<>();
         for (Verdict v : Verdict.values()) {
             result.put(v.name(), 0L);
         }
-        jdbc.query("SELECT verdict, COUNT(*) AS cnt FROM market_catalog GROUP BY verdict", rs -> {
+        String where = marketWhereClause(normalizeMarket(mercado));
+        jdbc.query("SELECT verdict, COUNT(*) AS cnt FROM market_catalog" + where + " GROUP BY verdict", rs -> {
             result.put(rs.getString("verdict"), rs.getLong("cnt"));
         });
         return result;
     }
 
+    public Map<String, Long> countByGlobalSubClasse() {
+        Map<String, Long> result = new LinkedHashMap<>();
+        result.put(AssetType.STOCK_US.name(), 0L);
+        result.put(AssetType.ETF_US.name(), 0L);
+        result.put(AssetType.REIT_US.name(), 0L);
+        jdbc.query("SELECT asset_type, COUNT(*) AS cnt FROM market_catalog WHERE tipo_ativo = 'GLOBAL' GROUP BY asset_type", rs -> {
+            result.put(rs.getString("asset_type"), rs.getLong("cnt"));
+        });
+        return result;
+    }
+
+    public Map<String, Long> countGlobalByTags(List<String> tagNames) {
+        Map<String, Long> result = new LinkedHashMap<>();
+        for (String tag : tagNames) {
+            String norm = tag.trim().toUpperCase(Locale.ROOT);
+            Integer cnt = jdbc.queryForObject(
+                    "SELECT COUNT(*) FROM market_catalog WHERE tipo_ativo = 'GLOBAL' AND tags LIKE ?",
+                    Integer.class,
+                    "%," + norm + ",%"
+            );
+            result.put(norm, cnt == null ? 0L : cnt.longValue());
+        }
+        return result;
+    }
+
     public List<String> listDistinctSectors() {
+        return listDistinctSectorsForMarket("TODOS");
+    }
+
+    public List<String> listDistinctSectorsForMarket(String mercado) {
+        String m = normalizeMarket(mercado);
+        String cond = "B3".equals(m)
+                ? " AND tipo_ativo <> 'GLOBAL'"
+                : ("GLOBAL".equals(m) ? " AND tipo_ativo = 'GLOBAL'" : "");
         return jdbc.query(
-                "SELECT DISTINCT sector FROM market_catalog WHERE sector IS NOT NULL AND TRIM(sector) <> '' ORDER BY sector ASC",
+                "SELECT DISTINCT sector FROM market_catalog WHERE sector IS NOT NULL AND TRIM(sector) <> ''" + cond + " ORDER BY sector ASC",
                 (rs, i) -> rs.getString(1)
         );
+    }
+
+    private static String normalizeMarket(String mercado) {
+        if (mercado == null || mercado.isBlank()) return "TODOS";
+        return mercado.trim().toUpperCase(Locale.ROOT);
+    }
+
+    private static String marketWhereClause(String normalizedMarket) {
+        return switch (normalizedMarket) {
+            case "B3" -> " WHERE tipo_ativo <> 'GLOBAL'";
+            case "GLOBAL" -> " WHERE tipo_ativo = 'GLOBAL'";
+            default -> "";
+        };
     }
 
     private void appendWhere(
             StringBuilder sql,
             List<Object> params,
             Set<TipoAtivo> tipos,
+            Set<AssetType> subClasses,
+            String tag,
             Set<Verdict> verdicts,
             String setor,
             String busca
@@ -210,6 +333,16 @@ public class MarketCatalogRepository {
             String placeholders = tipos.stream().map(t -> "?").collect(Collectors.joining(","));
             sql.append(" AND tipo_ativo IN (").append(placeholders).append(")");
             tipos.forEach(t -> params.add(t.name()));
+        }
+        if (subClasses != null && !subClasses.isEmpty()) {
+            String placeholders = subClasses.stream().map(t -> "?").collect(Collectors.joining(","));
+            sql.append(" AND asset_type IN (").append(placeholders).append(")");
+            subClasses.forEach(t -> params.add(t.name()));
+        }
+        if (tag != null && !tag.isBlank()) {
+            String cleanTag = tag.trim().toUpperCase(Locale.ROOT);
+            sql.append(" AND tags LIKE ?");
+            params.add("%," + cleanTag + ",%");
         }
         if (verdicts != null && !verdicts.isEmpty() && verdicts.size() < Verdict.values().length) {
             String placeholders = verdicts.stream().map(v -> "?").collect(Collectors.joining(","));
@@ -236,6 +369,8 @@ public class MarketCatalogRepository {
             case "MARGEM_SEGURANCA" -> "margem_seguranca_pct DESC, score DESC, ticker ASC";
             case "PVP" -> "CASE WHEN pvp IS NULL OR pvp <= 0 THEN 999999 ELSE pvp END ASC, score DESC, ticker ASC";
             case "PL" -> "CASE WHEN pl IS NULL OR pl <= 0 THEN 999999 ELSE pl END ASC, score DESC, ticker ASC";
+            case "ROE" -> "CASE WHEN roe_pct IS NULL THEN -999999 ELSE roe_pct END DESC, score DESC, ticker ASC";
+            case "COTACAO", "PRECO" -> "price DESC, score DESC, ticker ASC";
             case "LIQUIDEZ" -> "liquidez_diaria DESC, score DESC, ticker ASC";
             case "RENTABILIDADE" -> "rentabilidade_anual_pct DESC, score DESC, ticker ASC";
             default -> "CASE verdict WHEN 'COMPRAR' THEN 0 WHEN 'AGUARDAR' THEN 1 WHEN 'CARO' THEN 2 WHEN 'INCONCLUSIVO' THEN 3 ELSE 4 END ASC, score DESC, liquidez_diaria DESC, ticker ASC";
@@ -247,6 +382,14 @@ public class MarketCatalogRepository {
         List<String> missing = (missingRaw == null || missingRaw.isBlank())
                 ? List.of()
                 : Arrays.stream(missingRaw.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        String tagsRaw = null;
+        try {
+            tagsRaw = rs.getString("tags");
+        } catch (SQLException ignored) {
+        }
+        List<String> tags = (tagsRaw == null || tagsRaw.isBlank())
+                ? List.of()
+                : Arrays.stream(tagsRaw.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
         return new MarketCatalogItem(
                 rs.getString("ticker"),
                 rs.getString("name"),
@@ -275,7 +418,8 @@ public class MarketCatalogRepository {
                 missing,
                 rs.getString("fonte_dados"),
                 rs.getString("updated_at"),
-                rs.getString("moeda")
+                rs.getString("moeda"),
+                tags
         );
     }
 

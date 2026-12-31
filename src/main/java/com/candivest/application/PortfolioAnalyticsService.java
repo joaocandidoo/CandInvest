@@ -5,6 +5,7 @@ import com.candivest.domain.model.DividendPoint;
 import com.candivest.domain.model.HistoryPeriod;
 import com.candivest.domain.model.OperationType;
 import com.candivest.domain.model.PortfolioPosition;
+import com.candivest.domain.model.PortfolioSummary;
 import com.candivest.domain.model.TradeRecord;
 import com.candivest.domain.service.PositionCalculator;
 import com.candivest.infrastructure.market.MarketDataProvider;
@@ -85,6 +86,7 @@ public class PortfolioAnalyticsService {
     private final MarketDataProvider marketDataProvider;
     private final PositionCalculator positionCalculator;
     private final FxRateService fxRateService;
+    private final PortfolioService portfolioService;
 
     public PortfolioAnalyticsService(
             TradeRepository tradeRepository,
@@ -92,7 +94,8 @@ public class PortfolioAnalyticsService {
             MarketHistoryRepository historyRepository,
             MarketDataProvider marketDataProvider,
             PositionCalculator positionCalculator,
-            FxRateService fxRateService
+            FxRateService fxRateService,
+            PortfolioService portfolioService
     ) {
         this.tradeRepository = tradeRepository;
         this.fundamentalRepository = fundamentalRepository;
@@ -100,6 +103,7 @@ public class PortfolioAnalyticsService {
         this.marketDataProvider = marketDataProvider;
         this.positionCalculator = positionCalculator;
         this.fxRateService = fxRateService;
+        this.portfolioService = portfolioService;
     }
 
     public EvolutionResponse getEvolution(String periodoParam, String moedaParam) {
@@ -133,7 +137,8 @@ public class PortfolioAnalyticsService {
             AssetFundamentals f = funds.get(ticker);
             double refPrice = f != null ? f.referencePrice() : 0.0;
             double annualDiv = f != null ? f.avgDividendPerShare() : 0.0;
-            marketDataProvider.getHistory(ticker, "5A", refPrice, annualDiv);
+            String fetchPeriod = (hp == HistoryPeriod.A10 || hp == HistoryPeriod.MAX) ? hp.code() : "5A";
+            marketDataProvider.getHistory(ticker, fetchPeriod, refPrice, annualDiv);
             priceMaps.put(ticker, historyRepository.findPriceSeriesMap(ticker, LocalDate.of(1990, 1, 1)));
             currencyByTicker.put(ticker, f != null ? f.moeda() : "BRL");
         }
@@ -176,11 +181,27 @@ public class PortfolioAnalyticsService {
             serie.add(new EvolutionPoint(date.toString(), pat, cst, pnl, rentPct));
         }
 
+        // Alinha o ultimo ponto (hoje) e os totais com o mesmo calculo em tempo real de GET /api/carteira/resumo
+        PortfolioSummary liveSummary = portfolioService.getConsolidatedPortfolio(null, moeda);
+        BigDecimal livePat = liveSummary.totalCurrentValue().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal liveCusto = liveSummary.totalInvested().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal livePnl = liveSummary.totalProfitLoss().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal liveRentPct = liveSummary.totalProfitLossPct().setScale(2, RoundingMode.HALF_UP);
+
+        if (!serie.isEmpty()) {
+            EvolutionPoint prevLast = serie.get(serie.size() - 1);
+            serie.set(serie.size() - 1, new EvolutionPoint(
+                    prevLast.data(), livePat, liveCusto, livePnl, liveRentPct
+            ));
+        } else {
+            serie.add(new EvolutionPoint(today.toString(), livePat, liveCusto, livePnl, liveRentPct));
+        }
+
         EvolutionPoint last = serie.get(serie.size() - 1);
         return new EvolutionResponse(
                 hp.code(),
                 moeda,
-                usdBrl,
+                liveSummary.fxRateUsdBrl() != null ? liveSummary.fxRateUsdBrl() : usdBrl,
                 last.patrimonio(),
                 last.custo(),
                 last.rentabilidadePct(),
@@ -189,6 +210,16 @@ public class PortfolioAnalyticsService {
     }
 
     public DividendsAgendaResponse getDividendsAgenda(String moedaParam) {
+        return getDividendsAgenda(moedaParam, "1A");
+    }
+
+    public DividendsAgendaResponse getDividendsAgenda(String moedaParam, String periodoParam) {
+        HistoryPeriod hp;
+        try {
+            hp = HistoryPeriod.parse(periodoParam);
+        } catch (Exception e) {
+            hp = HistoryPeriod.A1;
+        }
         String moeda = fxRateService.normalizeCurrency(moedaParam);
         BigDecimal usdBrl = fxRateService.getUsdBrlRate().rate();
         long userId = UserContextHolder.getUserIdOrDefault(1L);
@@ -199,6 +230,9 @@ public class PortfolioAnalyticsService {
 
         LocalDate today = LocalDate.now();
         LocalDate cutoff12m = today.minusMonths(12);
+        LocalDate histCutoff = hp.startDate(today);
+        LocalDate fetchFrom = histCutoff.isBefore(cutoff12m) ? histCutoff : cutoff12m;
+        String fetchPeriod = (hp == HistoryPeriod.A10 || hp == HistoryPeriod.MAX) ? hp.code() : "5A";
 
         List<DividendAgendaItem> historico = new ArrayList<>();
         List<DividendAgendaItem> proximos = new ArrayList<>();
@@ -214,8 +248,8 @@ public class PortfolioAnalyticsService {
             double refPrice = f != null ? f.referencePrice() : pos.averagePrice().doubleValue();
             double annualDiv = f != null ? f.avgDividendPerShare() : 0.0;
 
-            marketDataProvider.getHistory(pos.ticker(), "5A", refPrice, annualDiv);
-            List<DividendPoint> divs = historyRepository.findDividends(pos.ticker(), cutoff12m);
+            marketDataProvider.getHistory(pos.ticker(), fetchPeriod, refPrice, annualDiv);
+            List<DividendPoint> divs = historyRepository.findDividends(pos.ticker(), fetchFrom);
             BigDecimal costConverted = fxRateService.convertWithRate(pos.totalInvested(), assetMoeda, moeda, usdBrl);
             totalCustoCarteira = totalCustoCarteira.add(costConverted);
 
@@ -239,11 +273,15 @@ public class PortfolioAnalyticsService {
                             qtyOnDate, unitConv, totalConv, "ANUNCIADO"
                     ));
                 } else {
-                    historico.add(new DividendAgendaItem(
-                            pos.ticker(), name, moeda, payDate.toString(),
-                            qtyOnDate, unitConv, totalConv, "PAGO"
-                    ));
-                    assetTotal12m = assetTotal12m.add(totalConv);
+                    if (!payDate.isBefore(histCutoff)) {
+                        historico.add(new DividendAgendaItem(
+                                pos.ticker(), name, moeda, payDate.toString(),
+                                qtyOnDate, unitConv, totalConv, "PAGO"
+                        ));
+                    }
+                    if (!payDate.isBefore(cutoff12m)) {
+                        assetTotal12m = assetTotal12m.add(totalConv);
+                    }
                 }
             }
 
@@ -312,7 +350,7 @@ public class PortfolioAnalyticsService {
             case D7, M1 -> 1;
             case M3, M6, YTD, A1 -> 7;
             case A2 -> 14;
-            case A5, MAX -> 30;
+            case A5, A10, MAX -> 30;
         };
         for (LocalDate d = start; d.isBefore(end); d = d.plusDays(stepDays)) {
             dates.add(d);

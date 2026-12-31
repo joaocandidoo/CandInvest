@@ -3,13 +3,31 @@ $ErrorActionPreference = "SilentlyContinue"
 
 $projectDir = $PSScriptRoot
 $jarPath = Join-Path $projectDir "build\libs\candivest-1.0.0.jar"
-$localToolchainJava = Join-Path $env:USERPROFILE ".gemini\antigravity\scratch\.android-toolchain\jdk17\bin\java.exe"
 $javaHomeJava = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME "bin\java.exe" } else { "" }
 
+function Find-Jdk21Exe {
+    $searchDirs = @(
+        @{ Path = "C:\Program Files\Java"; Filter = "jdk-21*" },
+        @{ Path = "C:\Program Files\Eclipse Adoptium"; Filter = "jdk-21*" },
+        @{ Path = (Join-Path $env:USERPROFILE ".jdks"); Filter = "*21*" }
+    )
+    foreach ($dir in $searchDirs) {
+        if (Test-Path $dir.Path) {
+            $match = Get-ChildItem $dir.Path -Directory -Filter $dir.Filter -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                Where-Object { Test-Path (Join-Path $_.FullName "bin\java.exe") } |
+                Select-Object -First 1
+            if ($match) { return (Join-Path $match.FullName "bin\java.exe") }
+        }
+    }
+    return $null
+}
+
+$detectedJdk21Java = Find-Jdk21Exe
 $javaExe = if ($javaHomeJava -and (Test-Path $javaHomeJava)) {
     $javaHomeJava
-} elseif (Test-Path $localToolchainJava) {
-    $localToolchainJava
+} elseif ($detectedJdk21Java) {
+    $detectedJdk21Java
 } else {
     "java"
 }

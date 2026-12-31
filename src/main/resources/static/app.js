@@ -5,7 +5,103 @@
 const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const usd = (v) => 'US$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const fmtMoney = (v, moeda) => String(moeda || 'BRL').toUpperCase() === 'USD' ? usd(v) : brl(v);
+const fmtDisplay = (v) => fmtMoney(v, state.displayCurrency);
 const pct = (v) => `${Number(v || 0).toFixed(2).replace('.', ',')}%`;
+
+const STORAGE_CURRENCY_KEY = 'candinvest_display_currency';
+const STORAGE_BEGINNER_KEY = 'candinvest_beginner_mode';
+
+function readStoredCurrency() {
+  try {
+    const v = String(localStorage.getItem(STORAGE_CURRENCY_KEY) || 'BRL').toUpperCase();
+    return v === 'USD' ? 'USD' : 'BRL';
+  } catch (_) {
+    return 'BRL';
+  }
+}
+
+function readStoredBeginnerMode() {
+  try {
+    return localStorage.getItem(STORAGE_BEGINNER_KEY) === 'true';
+  } catch (_) {
+    return false;
+  }
+}
+
+const BEGINNER_TIPS = {
+  patrimonio: {
+    title: 'Patrimônio Consolidado',
+    text: 'Soma do valor de mercado atual de todos os seus ativos (B3 + Global EUA), convertidos para a moeda selecionada (BRL ou USD).'
+  },
+  resultado: {
+    title: 'Resultado & Retorno Real (Fisher)',
+    text: 'Diferença entre o valor atual e o custo pago (PM RFB). O retorno real desconta a inflação (IPCA) pela equação de Fisher.'
+  },
+  rendaPassiva: {
+    title: 'Renda Passiva & DY',
+    text: 'Estimativa de dividendos, JCP e rendimentos de FIIs/REITs em 12 meses. O DY (Dividend Yield) divide esse fluxo pelo valor atual.'
+  },
+  hhi: {
+    title: 'Índice HHI & Ativos Efetivos',
+    text: 'Mede concentração da carteira (soma dos pesos ao quadrado). Quanto menor o HHI, maior o nº efetivo de ativos (1 / HHI) e melhor a diversificação.'
+  },
+  dy: {
+    title: 'DY (Dividend Yield)',
+    text: 'Proventos pagos nos últimos 12 meses divididos pela cotação atual. Na B3 o piso Barsi é 6%; nos EUA compara-se ao US Treasury 10Y.'
+  },
+  pl: {
+    title: 'P/L (Preço / Lucro)',
+    text: 'Quantos anos de lucro atual estão embutidos no preço da ação. Ajuda a avaliar se a empresa negocia cara ou barata frente à qualidade.'
+  },
+  pvp: {
+    title: 'P/VP (Preço / Valor Patrimonial)',
+    text: 'Preço de mercado dividido pelo patrimônio líquido por cota. Em FIIs e REITs, abaixo de 1,00x indica desconto patrimonial.'
+  },
+  roe: {
+    title: 'ROE (Retorno sobre Patrimônio)',
+    text: 'Lucro líquido sobre patrimônio líquido. Mede eficiência do capital próprio (mínimo de qualidade B3 ≥ 12%; ideal ≥ 15%).'
+  },
+  divEbitda: {
+    title: 'Dív. Líq. / EBITDA',
+    text: 'Anos de geração operacional de caixa necessários para quitar a dívida líquida. Acima de 3,5x ativa bloqueio em ações não financeiras.'
+  },
+  tetoBarsi: {
+    title: 'Teto Barsi (6%)',
+    text: 'Preço máximo para receber ao menos 6% ao ano em dividendos (DPA médio / 0,06). Aplicado na B3; nunca em ações/ETFs americanos.'
+  },
+  graham: {
+    title: 'Número de Graham',
+    text: 'Valor intrínseco clássico √(22,5 × LPA × VPA). Usado como trava conservadora em ações lucrativas da B3.'
+  },
+  margem: {
+    title: 'Margem de Segurança',
+    text: 'Desconto percentual entre a cotação atual e o preço-teto conservador. Protege o investidor contra erros de estimativa.'
+  },
+  yoc: {
+    title: 'Yield on Cost (YoC)',
+    text: 'Proventos dos últimos 12 meses divididos pelo seu Preço Médio de compra. Mede o rendimento real sobre o dinheiro que saiu do seu bolso.'
+  },
+  isentometro: {
+    title: 'Isentômetro (R$ 20k/mês)',
+    text: 'Vendas de Ações B3 em swing trade até R$ 20.000 no mês são isentas de IR sobre o lucro; acima disso, 15%. FIIs pagam 20% sem isenção.'
+  },
+  treasury10y: {
+    title: 'US Treasury 10Y',
+    text: 'Taxa anual do título de 10 anos do Tesouro Americano (~4,20% a.a.). Referência livre de risco em dólar para avaliar REITs e dividendos nos EUA.'
+  }
+};
+
+function bmTipHtml(key) {
+  const tip = BEGINNER_TIPS[key];
+  if (!tip) return '';
+  return `<button type="button" class="bm-tip" data-bm-key="${escapeHtml(key)}" aria-label="${escapeHtml(tip.title)}">?</button>`;
+}
+
+const SUBCLASSE_META = {
+  STOCK_US: { label: 'Stock EUA' },
+  ETF_US:   { label: 'ETF EUA' },
+  REIT_US:  { label: 'REIT EUA' }
+};
 
 const ASSET_CLASS_META = {
   ACAO:          { label: 'Ações B3',        color: '#d4af6a' },
@@ -26,11 +122,17 @@ const state = {
   user: null,
   activeTab: 'overview',
   activePortfolioSubTab: 'resumo',
+  displayCurrency: readStoredCurrency(),
+  fxRateUsdBrl: 5.50,
+  beginnerMode: readStoredBeginnerMode(),
+  guideOpen: false,
+  guideTab: 'indicadores',
   portfolioFilter: 'ALL',
   portfolioSearch: '',
   aporteCents: 100000, // R$ 1.000,00
   aporteFilters: {
     tiposAtivo: ['TODOS'],
+    subClasse: 'TODOS',
     modoAlocacao: 'HIBRIDO',
     qtdOpcoes: 5,
     ordenarPor: 'SCORE',
@@ -46,7 +148,11 @@ const state = {
     rentabilidade: '1A'
   },
   evolutionCache: {},
+  proventosPeriod: '1A',
   proventosData: null,
+  assetDetail: null,
+  assetPricePeriod: '1A',
+  assetDivPeriod: '1A',
   metasData: null,
   metasDraft: {},
   irData: null,
@@ -68,6 +174,18 @@ const state = {
     vereditos: ['TODOS'],
     setor: '',
     ordenarPor: 'SCORE',
+    limite: 20,
+    pagina: 1
+  },
+  globalData: null,
+  globalItemsByTicker: {},
+  globalSearchDebounce: null,
+  globalFilters: {
+    busca: '',
+    quick: 'TODOS',
+    vereditos: ['TODOS'],
+    setor: '',
+    ordenar: 'SCORE',
     limite: 20,
     pagina: 1
   },
@@ -255,15 +373,21 @@ function enterAuthenticatedState(user) {
   document.getElementById('user-display-name').textContent = user.name || user.login;
 
   resetZeIaWelcome(user.name);
+  syncCurrencySwitchers();
+  applyBeginnerMode(state.beginnerMode);
   showHomeView();
   switchMainTab('overview');
 
   loadPortfolio();
   loadOpportunitiesNow();
+  loadGlobalOpportunities();
   loadAiStatus();
 
   if (state.opportunitiesTimer) clearInterval(state.opportunitiesTimer);
-  state.opportunitiesTimer = setInterval(loadOpportunitiesNow, 60000);
+  state.opportunitiesTimer = setInterval(() => {
+    loadOpportunitiesNow();
+    if (state.activeTab === 'global') loadGlobalOpportunities();
+  }, 60000);
 }
 
 function switchAuthMode(mode) {
@@ -351,12 +475,47 @@ function switchMainTab(tabName) {
   document.querySelectorAll('[data-nav-tab]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.navTab === tabName);
   });
-  ['overview', 'opportunities', 'portfolio', 'audit'].forEach(id => {
+  ['overview', 'opportunities', 'global', 'portfolio', 'audit'].forEach(id => {
     const pane = document.getElementById(`tab-${id}`);
     if (pane) pane.classList.toggle('hidden', id !== tabName);
   });
+  if (tabName === 'global' && !state.globalData) {
+    loadGlobalOpportunities();
+  }
   if (tabName === 'portfolio') {
     switchPortfolioSubTab(state.activePortfolioSubTab || 'resumo');
+  }
+}
+
+function syncCurrencySwitchers() {
+  const cur = state.displayCurrency === 'USD' ? 'USD' : 'BRL';
+  document.querySelectorAll('[data-set-currency]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.setCurrency === cur);
+  });
+  const fx = Number(state.fxRateUsdBrl || 0);
+  const fxText = fx > 0
+    ? `USD/BRL ${fx.toFixed(2).replace('.', ',')}`
+    : 'USD/BRL —';
+  document.querySelectorAll('[data-fx-ref-label]').forEach(el => {
+    el.textContent = fxText;
+  });
+}
+
+function setDisplayCurrency(moeda) {
+  const norm = String(moeda || 'BRL').toUpperCase() === 'USD' ? 'USD' : 'BRL';
+  if (norm === state.displayCurrency && state.portfolioData) {
+    syncCurrencySwitchers();
+    return;
+  }
+  state.displayCurrency = norm;
+  try {
+    localStorage.setItem(STORAGE_CURRENCY_KEY, norm);
+  } catch (_) {}
+  syncCurrencySwitchers();
+  state.evolutionCache = {};
+  state.proventosData = null;
+  if (state.user) {
+    loadPortfolio();
   }
 }
 
@@ -365,7 +524,7 @@ function switchPortfolioSubTab(subTab) {
   document.querySelectorAll('[data-port-subtab]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.portSubtab === subTab);
   });
-  ['resumo', 'posicoes', 'proventos', 'rentabilidade', 'metas', 'ir', 'atividade'].forEach(id => {
+  ['resumo', 'posicoes', 'proventos', 'rentabilidade', 'metas', 'aporte', 'ir', 'atividade'].forEach(id => {
     const pane = document.getElementById(`port-pane-${id}`);
     if (pane) pane.classList.toggle('hidden', id !== subTab);
   });
@@ -382,6 +541,9 @@ function switchPortfolioSubTab(subTab) {
     loadEvolutionForScope('rentabilidade');
   } else if (subTab === 'metas') {
     loadMetasCarteira();
+  } else if (subTab === 'aporte') {
+    syncOverviewAporteShortcut();
+    loadAporteSugestao();
   } else if (subTab === 'ir') {
     loadImpostoRenda();
   } else if (subTab === 'atividade') {
@@ -400,8 +562,9 @@ function showToast(msg) {
 
 async function loadPortfolio() {
   try {
+    const cur = state.displayCurrency === 'USD' ? 'USD' : 'BRL';
     const [summaryRes, sqlRes] = await Promise.all([
-      apiFetch('/api/carteira/resumo?moeda=BRL'),
+      apiFetch(`/api/carteira/resumo?moeda=${encodeURIComponent(cur)}`),
       apiFetch('/api/portfolio/sql-insights')
     ]);
 
@@ -419,10 +582,15 @@ async function loadPortfolio() {
     state.irData = null;
     state.atividadeData = null;
 
+    if (data.fxRateUsdBrl && Number(data.fxRateUsdBrl) > 0) {
+      state.fxRateUsdBrl = Number(data.fxRateUsdBrl);
+    }
+    syncCurrencySwitchers();
+
     document.getElementById('tab-port-count').textContent = String((data.assets || []).length);
     const fxNote = data.fxRateUsdBrl ? ` · USD/BRL ${Number(data.fxRateUsdBrl).toFixed(2).replace('.', ',')}` : '';
     document.getElementById('portfolio-aporte-hint').textContent =
-      `Gestão patrimonial, proventos, rentabilidade, metas e IR${fxNote}`;
+      `Gestão patrimonial consolidada em ${cur} (B3 + Global EUA)${fxNote}`;
 
     renderHeaderAndKpis(data);
     renderAllocationAndAportePreview(data);
@@ -448,9 +616,21 @@ async function loadAporteSugestao() {
   const previewBox = document.getElementById('aporte-preview-list');
   const avisoEl = document.getElementById('aporte-aviso-banner');
   const metaEl = document.getElementById('aporte-summary-meta');
+  const refreshBtn = document.getElementById('btn-refresh');
   if (!previewBox) return;
 
-  const valor = Math.max(0, state.aporteCents / 100).toFixed(2);
+  const valorNum = Math.max(0, state.aporteCents / 100);
+  if (!(valorNum > 0)) {
+    if (avisoEl) {
+      avisoEl.textContent = 'Informe um valor de aporte maior que R$ 0,00 para simular.';
+      avisoEl.classList.remove('hidden');
+    }
+    if (metaEl) metaEl.classList.add('hidden');
+    previewBox.innerHTML = '';
+    return;
+  }
+
+  const valor = valorNum.toFixed(2);
   const f = state.aporteFilters;
   const tiposParam = (!f.tiposAtivo.length || f.tiposAtivo.includes('TODOS'))
     ? 'TODOS'
@@ -466,25 +646,94 @@ async function loadAporteSugestao() {
     incluirForaDaCarteira: String(f.incluirForaDaCarteira),
     moeda: 'BRL'
   });
+  if (f.tiposAtivo.includes('GLOBAL') && f.subClasse && f.subClasse !== 'TODOS') {
+    params.set('subClasse', f.subClasse);
+  }
+
+  if (avisoEl) {
+    avisoEl.textContent = '';
+    avisoEl.classList.add('hidden');
+  }
+  if (refreshBtn) {
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = 'Simulando...';
+  }
+  previewBox.innerHTML = `
+    <div class="helper-banner" style="margin: 4px 0 0;">
+      Simulando distribuição inteligente de <strong>${brl(valorNum)}</strong>...
+    </div>
+  `;
 
   try {
     const res = await apiFetch(`/api/aporte/sugestao?${params.toString()}`);
-    const data = await res.json();
+    const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      const msg = data.message || `Não foi possível calcular sugestões de aporte (HTTP ${res.status}).`;
       if (avisoEl) {
-        avisoEl.textContent = data.message || 'Nao foi possivel calcular sugestoes de aporte.';
+        avisoEl.textContent = msg;
         avisoEl.classList.remove('hidden');
       }
+      if (metaEl) metaEl.classList.add('hidden');
+      previewBox.innerHTML = `<div class="helper-banner" style="margin: 4px 0 0;">${escapeHtml(msg)}</div>`;
       return;
     }
 
     state.aporteData = data;
     renderAporteSugestao(data);
   } catch (err) {
-    if (err.message !== 'NAO_AUTENTICADO' && metaEl) {
-      metaEl.classList.add('hidden');
+    if (err.message !== 'NAO_AUTENTICADO') {
+      const msg = `Erro ao simular aporte: ${err?.message || 'falha inesperada ao renderizar resultados.'}`;
+      if (avisoEl) {
+        avisoEl.textContent = msg;
+        avisoEl.classList.remove('hidden');
+      }
+      if (metaEl) metaEl.classList.add('hidden');
+      previewBox.innerHTML = `<div class="helper-banner" style="margin: 4px 0 0;">${escapeHtml(msg)}</div>`;
+    }
+  } finally {
+    if (refreshBtn) {
+      refreshBtn.disabled = false;
+      refreshBtn.textContent = 'Simular Aporte';
     }
   }
+}
+
+function formatFixedIncomeRateLabel(item) {
+  const ticker = String(item?.ticker || '').toUpperCase();
+  const name = String(item?.name || item?.nome || '');
+  const rawRent = Number(item?.rentabilidadeAnualPct ?? item?.dyPct ?? 0);
+  const safeRent = Number.isFinite(rawRent) && rawRent > 0 ? rawRent : 0;
+
+  const cdiMatch = name.match(/(\d+(?:[.,]\d+)?)\s*%\s*(?:do\s+)?CDI/i)
+    || ticker.match(/(?:CDB|LCI|LCA)-(\d+)-CDI/i);
+  if (cdiMatch) {
+    const base = `${cdiMatch[1].replace('.', ',')}% CDI`;
+    return safeRent > 0 ? `${base} (${pct(safeRent)} a.a.)` : base;
+  }
+  const ipcaMatch = name.match(/IPCA\s*\+\s*(\d+(?:[.,]\d+)?%?)/i);
+  if (ipcaMatch) {
+    const spread = ipcaMatch[1].endsWith('%') ? ipcaMatch[1] : `${ipcaMatch[1]}%`;
+    return safeRent > 0 ? `IPCA + ${spread} (${pct(safeRent)} a.a.)` : `IPCA + ${spread}`;
+  }
+  if (ticker.startsWith('TESOURO-SELIC') || /tesouro\s+selic/i.test(name)) {
+    return safeRent > 0 ? `Selic + (${pct(safeRent)} a.a.)` : 'Selic +';
+  }
+  if (ticker.startsWith('TESOURO-PRE') || /prefixado/i.test(name)) {
+    return safeRent > 0 ? `Prefixado (${pct(safeRent)} a.a.)` : 'Prefixado';
+  }
+  return safeRent > 0 ? `${pct(safeRent)} a.a.` : 'N/D';
+}
+
+function formatFractionalShares(qty) {
+  const n = Number(qty || 0);
+  if (!Number.isFinite(n) || n <= 0) return '0,01 cota';
+  if (n < 0.0001) return '< 0,0001 cota';
+  const decimals = n < 0.05 ? 4 : 2;
+  const formatted = n.toLocaleString('pt-BR', {
+    minimumFractionDigits: decimals,
+    maximumFractionDigits: decimals
+  });
+  return `${formatted} ${n < 2 ? 'cota' : 'cotas'}`;
 }
 
 function renderAporteSugestao(data) {
@@ -503,14 +752,18 @@ function renderAporteSugestao(data) {
     }
   }
 
+  const targetMoeda = String(data.moeda || state.displayCurrency || 'BRL').toUpperCase();
+  const fmtTarget = (v) => fmtMoney(v, targetMoeda);
+  const fxRate = Number(data.fxRateUsdBrl || state.fxRateUsdBrl || 5.75);
+
   const sugestoes = (Array.isArray(data.sugestoes) ? data.sugestoes : [])
     .filter(item => Number(item.valorSugerido) > 0);
 
   if (metaEl) {
     if (data.totalElegiveis != null || data.totalDistribuido != null) {
       metaEl.innerHTML = `
-        <span>Exibindo <strong>${data.totalRetornado ?? sugestoes.length}</strong> de ${data.totalElegiveis ?? sugestoes.length} elegiveis</span>
-        <span>Distribuido: <strong style="color:var(--buy)">${brl(data.totalDistribuido ?? 0)}</strong> de ${brl(data.valorAporte ?? (state.aporteCents / 100))}</span>
+        <span>Exibindo <strong>${data.totalRetornado ?? sugestoes.length}</strong> de ${data.totalElegiveis ?? sugestoes.length} elegíveis</span>
+        <span>Distribuído: <strong style="color:var(--buy)">${fmtTarget(data.totalDistribuido ?? 0)}</strong> de ${fmtTarget(data.valorAporte ?? (state.aporteCents / 100))}</span>
       `;
       metaEl.classList.remove('hidden');
     } else {
@@ -521,7 +774,7 @@ function renderAporteSugestao(data) {
   if (!sugestoes.length) {
     previewBox.innerHTML = `
       <div class="helper-banner" style="margin: 4px 0 0;">
-        Nenhum ativo encontrado para os filtros selecionados. Ajuste as classes, desmarque <strong>Apenas selo COMPRAR</strong> ou marque <strong>Incluir ativos fora da minha carteira</strong>.
+        Nenhum ativo encontrado para os filtros selecionados. Ajuste as classes, aumente o valor do aporte, desmarque <strong>Apenas selo COMPRAR</strong> ou marque <strong>Incluir oportunidades fora da carteira</strong>.
       </div>
     `;
     return;
@@ -530,16 +783,54 @@ function renderAporteSugestao(data) {
   previewBox.innerHTML = sugestoes.map(item => {
     const verdict = resolveVerdict(item);
     const missing = getCamposFaltantes(item);
+    const tipoRaw = String(item.tipoAtivo || item.assetType || '').toUpperCase();
     const tipoLabel = formatTipoAtivoLabel(item.tipoAtivo || item.assetType);
+    const isFixedIncome = isFixedIncomeType(tipoRaw);
+    const isGlobal = tipoRaw === 'GLOBAL' || String(item.moeda || '').toUpperCase() === 'USD';
+
     const margemNum = Number(item.margemSegurancaPct);
+    const margemLabel = isFixedIncome ? 'Ganho Real Est.' : 'Margem Seg.';
     const margemText = Number.isFinite(margemNum)
       ? `${margemNum >= 0 ? '+' : ''}${margemNum.toFixed(2).replace('.', ',')}%`
       : 'N/D';
-    const dyNum = Number(item.dyPct);
-    const dyText = Number.isFinite(dyNum) ? pct(dyNum) : 'N/D';
+
+    const yieldLabel = isFixedIncome ? 'Rentabilidade / Taxa' : 'DY (12m)';
+    let yieldText = 'N/D';
+    if (isFixedIncome) {
+      yieldText = formatFixedIncomeRateLabel(item);
+    } else {
+      const dyNum = Number(item.dyPct);
+      yieldText = Number.isFinite(dyNum) ? pct(Math.max(0, dyNum)) : 'N/D';
+    }
+
     const scoreText = item.score != null ? `${item.score}/100` : 'N/D';
-    const cotasText = item.cotasSugeridas != null ? `${item.cotasSugeridas} cotas` : 'N/D';
     const percText = item.percentualAporte != null ? pct(item.percentualAporte) : '0,00%';
+
+    let cotasText = 'N/D';
+    if (isGlobal) {
+      const frac = item.cotasFracionadas != null
+        ? Number(item.cotasFracionadas)
+        : (Number(item.precoAtual) > 0 ? Number(item.valorSugerido) / Number(item.precoAtual) : 0);
+      cotasText = formatFractionalShares(frac);
+    } else if (isFixedIncome) {
+      const cInt = Number(item.cotasSugeridas || 0);
+      cotasText = cInt >= 1 ? `${cInt} ${cInt === 1 ? 'un.' : 'un.'}` : 'Aplicação direta';
+    } else if (item.cotasSugeridas != null) {
+      const cInt = Number(item.cotasSugeridas);
+      cotasText = `${cInt} ${cInt === 1 ? 'cota' : 'cotas'}`;
+    }
+
+    let precoHtml = fmtTarget(item.precoAtual);
+    if (isGlobal) {
+      const precoUsd = item.precoNativo != null && Number(item.precoNativo) > 0
+        ? Number(item.precoNativo)
+        : (fxRate > 0 ? Number(item.precoAtual || 0) / fxRate : Number(item.precoAtual || 0));
+      const equivBrl = targetMoeda === 'BRL'
+        ? Number(item.precoAtual || (precoUsd * fxRate))
+        : (precoUsd * fxRate);
+      precoHtml = `${usd(precoUsd)} <span class="aporte-fx-sub">(≈ ${brl(equivBrl)})</span>`;
+    }
+
     const fonteHtml = item.fonteDados
       ? `<span class="fonte-dados-tag">Fonte: ${escapeHtml(item.fonteDados)}</span>`
       : '<span></span>';
@@ -567,7 +858,7 @@ function renderAporteSugestao(data) {
         <div class="aporte-card-metrics">
           <div class="aporte-metric">
             <span>Valor Sugerido</span>
-            <strong style="color:var(--buy)">${brl(item.valorSugerido)}</strong>
+            <strong style="color:var(--buy)">${fmtTarget(item.valorSugerido)}</strong>
           </div>
           <div class="aporte-metric">
             <span>Cotas / Rateio</span>
@@ -578,16 +869,16 @@ function renderAporteSugestao(data) {
             <strong>${escapeHtml(scoreText)}</strong>
           </div>
           <div class="aporte-metric">
-            <span>DY (12m)</span>
-            <strong>${dyText}</strong>
+            <span>${escapeHtml(yieldLabel)}</span>
+            <strong>${escapeHtml(yieldText)}</strong>
           </div>
           <div class="aporte-metric">
-            <span>Margem Seg.</span>
+            <span>${escapeHtml(margemLabel)}</span>
             <strong>${margemText}</strong>
           </div>
           <div class="aporte-metric">
-            <span>Preco Atual</span>
-            <strong>${brl(item.precoAtual)}</strong>
+            <span>${isFixedIncome ? 'Aplicação Mín.' : 'Preço Atual'}</span>
+            <strong>${precoHtml}</strong>
           </div>
         </div>
 
@@ -614,37 +905,43 @@ function renderHeaderAndKpis(d) {
 
   const pnlPositive = Number(d.totalProfitLoss) >= 0;
   const pnlSign = pnlPositive ? '+' : '';
+  const cur = d.moeda || state.displayCurrency || 'BRL';
+  const fmtCur = (v) => fmtMoney(v, cur);
 
   const kpis = [
     {
-      label: 'Patrimonio Consolidado',
-      value: brl(d.totalCurrentValue),
+      label: `Patrimônio Consolidado (${cur})`,
+      tip: 'patrimonio',
+      value: fmtCur(d.totalCurrentValue),
       cls: '',
-      sub: `Custo fiscal investido: ${brl(d.totalInvested)}`
+      sub: `Custo fiscal investido: ${fmtCur(d.totalInvested)}`
     },
     {
       label: 'Resultado Acumulado',
-      value: `${pnlSign}${brl(d.totalProfitLoss)} (${pnlSign}${pct(d.totalProfitLossPct)})`,
+      tip: 'resultado',
+      value: `${pnlSign}${fmtCur(d.totalProfitLoss)} (${pnlSign}${pct(d.totalProfitLossPct)})`,
       cls: Number(d.totalInvested) === 0 ? '' : (pnlPositive ? 'positive' : 'negative'),
       sub: `Retorno real vs IPCA (Fisher): ${pct(d.realReturnVsIpcaPct)}`
     },
     {
       label: 'Renda Passiva Estimada',
-      value: `${brl(d.estimatedMonthlyIncome)}/mes`,
+      tip: 'rendaPassiva',
+      value: `${fmtCur(d.estimatedMonthlyIncome)}/mês`,
       cls: Number(d.estimatedMonthlyIncome) > 0 ? 'positive' : '',
-      sub: `${brl(d.estimatedAnnualIncome)}/ano · DY ${pct(d.portfolioDividendYieldPct)}`
+      sub: `${fmtCur(d.estimatedAnnualIncome)}/ano · DY ${pct(d.portfolioDividendYieldPct)}`
     },
     {
-      label: 'Diversificacao & Risco',
+      label: 'Diversificação & Risco',
+      tip: 'hhi',
       value: `${d.effectiveAssetCount} ativos efetivos`,
       cls: '',
-      sub: `Indice HHI ${d.hhiConcentration} · NTN-B ${pct(d.ntnbRealRatePct)}`
+      sub: `Índice HHI ${d.hhiConcentration} · NTN-B ${pct(d.ntnbRealRatePct)}`
     }
   ];
 
   document.getElementById('kpis').innerHTML = kpis.map(k => `
     <div class="card kpi-card">
-      <div class="kpi-label">${k.label}</div>
+      <div class="kpi-label">${k.label}${bmTipHtml(k.tip)}</div>
       <div class="kpi-value ${k.cls}">${k.value}</div>
       <div class="kpi-sub">${k.sub}</div>
     </div>
@@ -703,6 +1000,8 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
   }
 
   const uid = opts.idPrefix || `donut-${Math.random().toString(36).slice(2, 8)}`;
+  const moeda = opts.moeda || state.displayCurrency || 'BRL';
+  const fmtCur = (v) => fmtMoney(v, moeda);
   const radius = 74;
   const cx = 105;
   const cy = 105;
@@ -725,7 +1024,7 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
         cx="${cx}" cy="${cy}" r="${radius}"
         fill="transparent"
         stroke="${s.color}"
-        stroke-width="24"
+        stroke-width="22"
         stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}"
         stroke-dashoffset="${dashOffset.toFixed(2)}"
         transform="rotate(-90 ${cx} ${cy})"
@@ -740,7 +1039,7 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
         <span class="donut-legend-name">${escapeHtml(s.label)}</span>
       </div>
       <div class="donut-legend-right">
-        <span class="donut-legend-val">${brl(s.value)}</span>
+        <span class="donut-legend-val">${fmtCur(s.value)}</span>
         <span class="donut-legend-pct">${pct(s.pct)}</span>
       </div>
     </div>
@@ -750,12 +1049,12 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
     <div class="donut-layout" id="${uid}">
       <div class="donut-svg-wrap">
         <svg class="donut-svg" viewBox="0 0 210 210" aria-label="Alocação por classe">
-          <circle cx="${cx}" cy="${cy}" r="${radius}" fill="transparent" stroke="rgba(255,255,255,0.05)" stroke-width="24" />
+          <circle cx="${cx}" cy="${cy}" r="${radius}" fill="transparent" stroke="rgba(255,255,255,0.05)" stroke-width="22" />
           ${circlesHtml}
         </svg>
         <div class="donut-center">
           <div class="donut-center-label" data-donut-label>Patrimônio Total</div>
-          <div class="donut-center-value tabular" data-donut-value>${brl(totalValue)}</div>
+          <div class="donut-center-value tabular" data-donut-value>${fmtCur(totalValue)}</div>
           <div class="donut-center-sub tabular" data-donut-sub>${defaultClassesText}</div>
         </div>
       </div>
@@ -777,14 +1076,14 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
     root.querySelectorAll('.donut-slice').forEach(el => {
       const active = el.dataset.sliceKey === key;
       el.classList.toggle('is-active', active);
-      el.setAttribute('stroke-width', active ? '30' : '24');
+      el.setAttribute('stroke-width', active ? '26' : '22');
     });
     root.querySelectorAll('.donut-legend-row').forEach(el => {
       el.classList.toggle('is-active', el.dataset.sliceKey === key);
     });
     labelEl.textContent = s.label;
     valueEl.textContent = pct(s.pct);
-    subEl.textContent = brl(s.value);
+    subEl.textContent = fmtCur(s.value);
     subEl.style.color = s.color;
   };
 
@@ -792,13 +1091,13 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
     svg.classList.remove('has-hover');
     root.querySelectorAll('.donut-slice').forEach(el => {
       el.classList.remove('is-active');
-      el.setAttribute('stroke-width', '24');
+      el.setAttribute('stroke-width', '22');
     });
     root.querySelectorAll('.donut-legend-row').forEach(el => {
       el.classList.remove('is-active');
     });
     labelEl.textContent = 'Patrimônio Total';
-    valueEl.textContent = brl(totalValue);
+    valueEl.textContent = fmtCur(totalValue);
     subEl.textContent = defaultClassesText;
     subEl.style.color = 'var(--gold-bright)';
   };
@@ -858,7 +1157,7 @@ function renderAllocationAndAportePreview(d) {
   `;
 
   const { slices, total } = computeAllocationSlices(d);
-  renderInteractiveDonut(document.getElementById('overview-donut-slot'), slices, total, { idPrefix: 'overview-donut' });
+  renderInteractiveDonut(document.getElementById('overview-donut-slot'), slices, total, { idPrefix: 'overview-donut', moeda: d.moeda || state.displayCurrency });
 }
 
 /* ==========================================================================
@@ -868,14 +1167,20 @@ function renderAllocationAndAportePreview(d) {
 async function loadEvolutionForScope(scope) {
   if (!state.user) return;
   const period = state.evolutionPeriod[scope] || '1A';
-  let data = state.evolutionCache[period];
+  const cur = state.displayCurrency === 'USD' ? 'USD' : 'BRL';
+  const cacheKey = `${period}_${cur}`;
+  let data = state.evolutionCache[cacheKey];
 
   if (!data) {
     try {
-      const res = await apiFetch(`/api/carteira/evolucao?periodo=${encodeURIComponent(period)}&moeda=BRL`);
+      const res = await apiFetch(`/api/carteira/evolucao?periodo=${encodeURIComponent(period)}&moeda=${encodeURIComponent(cur)}`);
       if (res.ok) {
         data = await res.json();
-        state.evolutionCache[period] = data;
+        state.evolutionCache[cacheKey] = data;
+        if (data.fxRateUsdBrl && Number(data.fxRateUsdBrl) > 0) {
+          state.fxRateUsdBrl = Number(data.fxRateUsdBrl);
+          syncCurrencySwitchers();
+        }
       }
     } catch (_) {
       return;
@@ -917,12 +1222,13 @@ async function loadEvolutionForScope(scope) {
     }
   };
 
+  const evoMoeda = data.moeda || cur;
   if (scope === 'overview') {
     updateDeltaBadge('overview-evo-delta');
-    drawEvolutionChart('overview-evolution-chart', rawSeries);
+    drawEvolutionChart('overview-evolution-chart', rawSeries, evoMoeda);
   } else if (scope === 'resumo') {
     updateDeltaBadge('port-resumo-evo-delta');
-    drawEvolutionChart('port-resumo-evolution-chart', rawSeries);
+    drawEvolutionChart('port-resumo-evolution-chart', rawSeries, evoMoeda);
   } else if (scope === 'rentabilidade') {
     renderRentabilidadeTab(data, rawSeries, period);
   }
@@ -946,32 +1252,47 @@ function normalizeEvolutionSeries(rawSeries) {
     .filter(p => Number.isFinite(p.patrimonio));
 }
 
-function drawEvolutionChart(containerId, rawSeries) {
+function drawEvolutionChart(containerId, rawSeries, moedaParam) {
   const box = document.getElementById(containerId);
   if (!box) return;
-  const pts = normalizeEvolutionSeries(rawSeries);
+  const chartMoeda = moedaParam || state.displayCurrency || 'BRL';
+  const fmtCur = (v) => fmtMoney(v, chartMoeda);
+  let pts = normalizeEvolutionSeries(rawSeries);
   if (!pts.length) {
     box.innerHTML = '<div class="chart-empty">Sem dados históricos de evolução para este período.</div>';
     return;
   }
 
-  const w = 680, h = 250, padL = 74, padR = 20, padT = 22, padB = 34;
+  // Remove zeros iniciais antes da primeira posicao ativa para evitar pico vertical quebrado no canto direito
+  const firstActiveIdx = pts.findIndex(p => p.patrimonio > 0 || p.custo > 0);
+  if (firstActiveIdx > 0) {
+    pts = pts.slice(firstActiveIdx);
+  }
+  if (!pts.length) {
+    box.innerHTML = '<div class="chart-empty">Sem dados históricos de evolução para este período.</div>';
+    return;
+  }
+
+  const w = 680, h = 250, padL = 78, padR = 24, padT = 24, padB = 34;
   const allVals = pts.flatMap(p => [p.patrimonio, p.custo]).filter(v => Number.isFinite(v));
   let minV = Math.min(...allVals);
   let maxV = Math.max(...allVals);
-  if (maxV - minV < 1) {
-    minV = Math.max(0, minV * 0.9);
-    maxV = maxV * 1.1 || 100;
+  const spread = maxV - minV;
+  if (!Number.isFinite(spread) || spread < Math.max(1, maxV * 0.005)) {
+    const base = Math.max(10, maxV || 100);
+    minV = Math.max(0, base * 0.85);
+    maxV = base * 1.15;
   } else {
-    const pad = (maxV - minV) * 0.12;
+    const pad = spread * 0.14;
     minV = Math.max(0, minV - pad);
     maxV = maxV + pad;
   }
 
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
+  const clampY = (y) => Math.max(padT + 2, Math.min(h - padB - 2, y));
   const xOf = (i) => pts.length === 1 ? padL + plotW / 2 : padL + (i / (pts.length - 1)) * plotW;
-  const yOf = (v) => padT + (1 - (v - minV) / Math.max(0.0001, maxV - minV)) * plotH;
+  const yOf = (v) => clampY(padT + (1 - (v - minV) / Math.max(0.0001, maxV - minV)) * plotH);
 
   const coords = pts.map((p, i) => ({
     x: xOf(i),
@@ -982,7 +1303,8 @@ function drawEvolutionChart(containerId, rawSeries) {
     lucroPrejuizo: p.lucroPrejuizo,
     rentabilidadePct: p.rentabilidadePct,
     dateShort: p.dt.short,
-    dateFull: p.dt.full
+    dateFull: p.dt.full,
+    year: p.dt.year
   }));
 
   let yGridHtml = '';
@@ -992,19 +1314,12 @@ function drawEvolutionChart(containerId, rawSeries) {
     const ty = padT + ratio * plotH;
     yGridHtml += `
       <line x1="${padL}" y1="${ty.toFixed(1)}" x2="${w - padR}" y2="${ty.toFixed(1)}" stroke="rgba(255,255,255,0.07)" stroke-dasharray="${t === 4 ? '0' : '2,3'}" stroke-width="1"/>
-      <text x="${padL - 8}" y="${(ty + 3.5).toFixed(1)}" fill="#9aa5b1" font-size="10" text-anchor="end">${brl(tickVal)}</text>
+      <text x="${padL - 8}" y="${(ty + 3.5).toFixed(1)}" fill="#9aa5b1" font-size="10" text-anchor="end">${fmtCur(tickVal)}</text>
     `;
   }
 
-  const xStep = Math.max(1, Math.floor((coords.length - 1) / 5));
-  const xIndices = new Set([0, coords.length - 1]);
-  for (let i = xStep; i < coords.length - 1; i += xStep) {
-    if (coords.length - 1 - i >= Math.max(1, Math.floor(xStep / 2))) xIndices.add(i);
-  }
-  const xLabelsHtml = [...xIndices].sort((a, b) => a - b).map(i => {
-    const c = coords[i];
-    return `<text x="${c.x.toFixed(1)}" y="${h - 10}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(c.dateShort)}</text>`;
-  }).join('');
+  const xTicks = buildUniqueXAxisTicks(coords, null, 5);
+  const xLabelsHtml = xTicks.map(tk => `<text x="${tk.x.toFixed(1)}" y="${h - 10}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(tk.label)}</text>`).join('');
 
   const patPath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.yPat.toFixed(1)}`).join(' ');
   const costPath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.yCost.toFixed(1)}`).join(' ');
@@ -1012,15 +1327,24 @@ function drawEvolutionChart(containerId, rawSeries) {
     ? `${patPath} L${coords[coords.length - 1].x.toFixed(1)},${h - padB} L${coords[0].x.toFixed(1)},${h - padB} Z`
     : '';
 
+  const singlePointRefHtml = coords.length === 1
+    ? `<line x1="${padL}" y1="${coords[0].yCost.toFixed(1)}" x2="${w - padR}" y2="${coords[0].yCost.toFixed(1)}" stroke="#64748b" stroke-width="1.5" stroke-dasharray="5,4"/>
+       <line x1="${padL}" y1="${coords[0].yPat.toFixed(1)}" x2="${w - padR}" y2="${coords[0].yPat.toFixed(1)}" stroke="#d4af6a" stroke-width="2" opacity="0.65"/>`
+    : '';
+
   const hitTargets = coords.map((c, i) => `
-    <circle cx="${c.x.toFixed(1)}" cy="${c.yPat.toFixed(1)}" r="${coords.length > 35 ? 2.4 : 3.6}" fill="#d4af6a" stroke="#0b0e11" stroke-width="1.3"/>
+    <circle cx="${c.x.toFixed(1)}" cy="${c.yPat.toFixed(1)}" r="${coords.length === 1 ? 5 : (coords.length > 35 ? 2.2 : 3.4)}" fill="#d4af6a" stroke="#0b0e11" stroke-width="1.3"/>
     <circle cx="${c.x.toFixed(1)}" cy="${c.yPat.toFixed(1)}" r="11" fill="transparent" style="cursor:crosshair" data-idx="${i}"/>
   `).join('');
 
+  const clipId = `${containerId}-clip`;
   box.innerHTML = `
     <div class="chart-tooltip" id="${containerId}-tip"></div>
-    <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="none">
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%">
       <defs>
+        <clipPath id="${clipId}">
+          <rect x="${padL}" y="${padT - 2}" width="${plotW}" height="${plotH + 4}"/>
+        </clipPath>
         <linearGradient id="${containerId}-grad" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stop-color="#d4af6a" stop-opacity="0.26"/>
           <stop offset="100%" stop-color="#d4af6a" stop-opacity="0.0"/>
@@ -1030,9 +1354,12 @@ function drawEvolutionChart(containerId, rawSeries) {
       ${xLabelsHtml}
       <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${h - padB}" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
       <line x1="${padL}" y1="${h - padB}" x2="${w - padR}" y2="${h - padB}" stroke="rgba(255,255,255,0.14)" stroke-width="1"/>
-      ${areaPath ? `<path d="${areaPath}" fill="url(#${containerId}-grad)"/>` : ''}
-      ${coords.length > 1 ? `<path d="${costPath}" fill="none" stroke="#64748b" stroke-width="1.7" stroke-dasharray="5,4"/>` : ''}
-      ${coords.length > 1 ? `<path d="${patPath}" fill="none" stroke="#d4af6a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+      <g clip-path="url(#${clipId})">
+        ${singlePointRefHtml}
+        ${areaPath ? `<path d="${areaPath}" fill="url(#${containerId}-grad)"/>` : ''}
+        ${coords.length > 1 ? `<path d="${costPath}" fill="none" stroke="#64748b" stroke-width="1.7" stroke-dasharray="5,4"/>` : ''}
+        ${coords.length > 1 ? `<path d="${patPath}" fill="none" stroke="#d4af6a" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>` : ''}
+      </g>
       ${hitTargets}
     </svg>
   `;
@@ -1043,24 +1370,28 @@ function drawEvolutionChart(containerId, rawSeries) {
     const color = pos ? '#2dd4a0' : '#ef6b6b';
     return `
       <div><strong>${escapeHtml(c.dateFull)}</strong></div>
-      <div>Patrimônio: <strong>${brl(c.patrimonio)}</strong></div>
-      <div style="color:#94a3b8">Custo: ${brl(c.custo)}</div>
-      <div style="color:${color}">Lucro/Prejuízo: ${sign}${brl(c.lucroPrejuizo)}</div>
+      <div>Patrimônio: <strong>${fmtCur(c.patrimonio)}</strong></div>
+      <div style="color:#94a3b8">Custo: ${fmtCur(c.custo)}</div>
+      <div style="color:${color}">Lucro/Prejuízo: ${sign}${fmtCur(c.lucroPrejuizo)}</div>
       <div style="color:${color}">Rentabilidade: ${sign}${c.rentabilidadePct.toFixed(2).replace('.', ',')}%</div>
     `;
   });
 }
 
-function drawReturnChart(containerId, rawSeries) {
+function drawReturnChart(containerId, rawSeries, moedaParam) {
   const box = document.getElementById(containerId);
   if (!box) return;
-  const pts = normalizeEvolutionSeries(rawSeries);
+  const chartMoeda = moedaParam || state.displayCurrency || 'BRL';
+  const fmtCur = (v) => fmtMoney(v, chartMoeda);
+  let pts = normalizeEvolutionSeries(rawSeries);
+  const firstActiveIdx = pts.findIndex(p => p.patrimonio > 0 || p.custo > 0);
+  if (firstActiveIdx > 0) pts = pts.slice(firstActiveIdx);
   if (!pts.length) {
     box.innerHTML = '<div class="chart-empty">Sem dados de rentabilidade para este período.</div>';
     return;
   }
 
-  const w = 680, h = 250, padL = 62, padR = 20, padT = 22, padB = 34;
+  const w = 680, h = 250, padL = 62, padR = 24, padT = 24, padB = 34;
   const vals = pts.map(p => p.rentabilidadePct);
   let minV = Math.min(0, ...vals);
   let maxV = Math.max(0, ...vals);
@@ -1087,7 +1418,8 @@ function drawReturnChart(containerId, rawSeries) {
     lucroPrejuizo: p.lucroPrejuizo,
     rentabilidadePct: p.rentabilidadePct,
     dateShort: p.dt.short,
-    dateFull: p.dt.full
+    dateFull: p.dt.full,
+    year: p.dt.year
   }));
 
   let yGridHtml = '';
@@ -1101,25 +1433,18 @@ function drawReturnChart(containerId, rawSeries) {
     `;
   }
 
-  const xStep = Math.max(1, Math.floor((coords.length - 1) / 5));
-  const xIndices = new Set([0, coords.length - 1]);
-  for (let i = xStep; i < coords.length - 1; i += xStep) {
-    if (coords.length - 1 - i >= Math.max(1, Math.floor(xStep / 2))) xIndices.add(i);
-  }
-  const xLabelsHtml = [...xIndices].sort((a, b) => a - b).map(i => {
-    const c = coords[i];
-    return `<text x="${c.x.toFixed(1)}" y="${h - 10}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(c.dateShort)}</text>`;
-  }).join('');
+  const xTicks = buildUniqueXAxisTicks(coords, null, 5);
+  const xLabelsHtml = xTicks.map(tk => `<text x="${tk.x.toFixed(1)}" y="${h - 10}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(tk.label)}</text>`).join('');
 
   const linePath = coords.map((c, i) => `${i === 0 ? 'M' : 'L'}${c.x.toFixed(1)},${c.y.toFixed(1)}`).join(' ');
   const hitTargets = coords.map((c, i) => `
-    <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${coords.length > 35 ? 2.4 : 3.6}" fill="${c.rentabilidadePct >= 0 ? '#2dd4a0' : '#ef6b6b'}" stroke="#0b0e11" stroke-width="1.3"/>
+    <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="${coords.length === 1 ? 5 : (coords.length > 35 ? 2.2 : 3.4)}" fill="${c.rentabilidadePct >= 0 ? '#2dd4a0' : '#ef6b6b'}" stroke="#0b0e11" stroke-width="1.3"/>
     <circle cx="${c.x.toFixed(1)}" cy="${c.y.toFixed(1)}" r="11" fill="transparent" style="cursor:crosshair" data-idx="${i}"/>
   `).join('');
 
   box.innerHTML = `
     <div class="chart-tooltip" id="${containerId}-tip"></div>
-    <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%" preserveAspectRatio="none">
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="100%">
       ${yGridHtml}
       ${xLabelsHtml}
       <line x1="${padL}" y1="${yZero.toFixed(1)}" x2="${w - padR}" y2="${yZero.toFixed(1)}" stroke="rgba(255,255,255,0.28)" stroke-dasharray="4,4" stroke-width="1.2"/>
@@ -1135,29 +1460,51 @@ function drawReturnChart(containerId, rawSeries) {
     return `
       <div><strong>${escapeHtml(c.dateFull)}</strong></div>
       <div style="color:${color}">Retorno Acumulado: <strong>${sign}${c.rentabilidadePct.toFixed(2).replace('.', ',')}%</strong></div>
-      <div style="color:${color}">Lucro/Prejuízo: ${sign}${brl(c.lucroPrejuizo)}</div>
-      <div style="color:#94a3b8">Patrimônio: ${brl(c.patrimonio)} · Custo: ${brl(c.custo)}</div>
+      <div style="color:${color}">Lucro/Prejuízo: ${sign}${fmtCur(c.lucroPrejuizo)}</div>
+      <div style="color:#94a3b8">Patrimônio: ${fmtCur(c.patrimonio)} · Custo: ${fmtCur(c.custo)}</div>
     `;
   });
 }
 
 function renderRentabilidadeTab(data, rawSeries, period) {
   const kpiEl = document.getElementById('rentabilidade-kpis');
-  const pts = normalizeEvolutionSeries(rawSeries);
-  const last = pts.length ? pts[pts.length - 1] : null;
   const d = state.portfolioData || {};
+  const cur = String(data?.moeda || state.displayCurrency || 'BRL').toUpperCase();
+  const fmtCur = (v) => fmtMoney(v, cur);
+  const sameCurrency = d && String(d.moeda || state.displayCurrency || 'BRL').toUpperCase() === cur && d.totalCurrentValue != null;
 
-  const patAtual = data?.patrimonioAtual != null ? Number(data.patrimonioAtual) : (last ? last.patrimonio : Number(d.totalCurrentValue || 0));
-  const custoAtual = data?.custoAtual != null ? Number(data.custoAtual) : (last ? last.custo : Number(d.totalInvested || 0));
-  const lucro = last ? last.lucroPrejuizo : (patAtual - custoAtual);
-  const rentPct = last ? last.rentabilidadePct : (custoAtual > 0 ? ((patAtual - custoAtual) / custoAtual) * 100 : Number(d.totalProfitLossPct || 0));
+  const alignedSeries = Array.isArray(rawSeries) ? rawSeries.map(p => ({ ...p })) : [];
+  const patAtual = sameCurrency
+    ? Number(d.totalCurrentValue)
+    : (data?.patrimonioAtual != null ? Number(data.patrimonioAtual) : 0);
+  const custoAtual = sameCurrency
+    ? Number(d.totalInvested)
+    : (data?.custoAtual != null ? Number(data.custoAtual) : 0);
+  const lucro = sameCurrency && d.totalProfitLoss != null
+    ? Number(d.totalProfitLoss)
+    : (patAtual - custoAtual);
+  const rentPct = sameCurrency && d.totalProfitLossPct != null
+    ? Number(d.totalProfitLossPct)
+    : (custoAtual > 0 ? ((patAtual - custoAtual) / custoAtual) * 100 : 0);
+
+  if (alignedSeries.length && sameCurrency) {
+    const lastIdx = alignedSeries.length - 1;
+    alignedSeries[lastIdx] = {
+      ...alignedSeries[lastIdx],
+      patrimonio: patAtual,
+      custo: custoAtual,
+      lucroPrejuizo: lucro,
+      rentabilidadePct: rentPct
+    };
+  }
+
   const varPeriodo = data?.variacaoPeriodoPct != null ? Number(data.variacaoPeriodoPct) : rentPct;
   const sign = lucro >= 0 ? '+' : '';
 
   if (kpiEl) {
     kpiEl.innerHTML = [
-      { label: 'Patrimônio Atual', value: brl(patAtual), cls: '', sub: `Custo aplicado: ${brl(custoAtual)}` },
-      { label: 'Lucro / Prejuízo', value: `${sign}${brl(lucro)}`, cls: lucro >= 0 ? 'positive' : 'negative', sub: 'Resultado acumulado das posições' },
+      { label: `Patrimônio Atual (${cur})`, value: fmtCur(patAtual), cls: '', sub: `Custo aplicado: ${fmtCur(custoAtual)}` },
+      { label: 'Lucro / Prejuízo', value: `${sign}${fmtCur(lucro)}`, cls: lucro >= 0 ? 'positive' : 'negative', sub: 'Resultado acumulado das posições' },
       { label: 'Rentabilidade Acumulada', value: `${rentPct >= 0 ? '+' : ''}${pct(rentPct)}`, cls: rentPct >= 0 ? 'positive' : 'negative', sub: `Sobre capital investido` },
       { label: `Variação no Período (${period})`, value: `${varPeriodo >= 0 ? '+' : ''}${pct(varPeriodo)}`, cls: varPeriodo >= 0 ? 'positive' : 'negative', sub: 'Oscilação patrimonial na janela' }
     ].map(k => `
@@ -1169,8 +1516,8 @@ function renderRentabilidadeTab(data, rawSeries, period) {
     `).join('');
   }
 
-  drawEvolutionChart('rentabilidade-evo-chart', rawSeries);
-  drawReturnChart('rentabilidade-return-chart', rawSeries);
+  drawEvolutionChart('rentabilidade-evo-chart', alignedSeries, cur);
+  drawReturnChart('rentabilidade-return-chart', alignedSeries, cur);
 }
 
 /* ==========================================================================
@@ -1207,14 +1554,17 @@ function renderPortfolioResumo() {
   });
   const extPct = totalVal > 0 ? (extVal / totalVal) * 100 : 0;
 
+  const cur = d.moeda || state.displayCurrency || 'BRL';
+  const fmtCur = (v) => fmtMoney(v, cur);
+
   kpiEl.innerHTML = [
-    { label: 'Patrimônio Total', value: brl(totalVal), cls: '', sub: `Custo fiscal: ${brl(d.totalInvested)}` },
-    { label: 'Resultado Acumulado', value: `${pnlSign}${brl(d.totalProfitLoss)}`, cls: Number(d.totalInvested) === 0 ? '' : (pnlPos ? 'positive' : 'negative'), sub: `${pnlSign}${pct(d.totalProfitLossPct)} sobre o custo` },
-    { label: 'Proventos (12m)', value: brl(prov12m), cls: prov12m > 0 ? 'positive' : '', sub: `Yield on Cost 12m: ${pct(yoc12m)}` },
-    { label: 'Exposição Exterior', value: pct(extPct), cls: '', sub: `${brl(extVal)} em Global / BDRs` }
+    { label: `Patrimônio Total (${cur})`, tip: 'patrimonio', value: fmtCur(totalVal), cls: '', sub: `Custo fiscal: ${fmtCur(d.totalInvested)}` },
+    { label: 'Resultado Acumulado', tip: 'resultado', value: `${pnlSign}${fmtCur(d.totalProfitLoss)}`, cls: Number(d.totalInvested) === 0 ? '' : (pnlPos ? 'positive' : 'negative'), sub: `${pnlSign}${pct(d.totalProfitLossPct)} sobre o custo` },
+    { label: 'Proventos (12m)', tip: 'yoc', value: fmtCur(prov12m), cls: prov12m > 0 ? 'positive' : '', sub: `Yield on Cost 12m: ${pct(yoc12m)}` },
+    { label: 'Exposição Exterior', tip: 'treasury10y', value: pct(extPct), cls: '', sub: `${fmtCur(extVal)} em Global / BDRs` }
   ].map(k => `
     <div class="card kpi-card">
-      <div class="kpi-label">${k.label}</div>
+      <div class="kpi-label">${k.label}${bmTipHtml(k.tip)}</div>
       <div class="kpi-value ${k.cls}">${k.value}</div>
       <div class="kpi-sub">${k.sub}</div>
     </div>
@@ -1232,7 +1582,7 @@ function renderPortfolioResumo() {
       <div id="port-resumo-donut-slot"></div>
     `;
     const { slices, total } = computeAllocationSlices(d);
-    renderInteractiveDonut(document.getElementById('port-resumo-donut-slot'), slices, total, { idPrefix: 'resumo-donut' });
+    renderInteractiveDonut(document.getElementById('port-resumo-donut-slot'), slices, total, { idPrefix: 'resumo-donut', moeda: cur });
   }
 
   if (maioresEl) {
@@ -1259,7 +1609,7 @@ function renderPortfolioResumo() {
                   <span class="tipo-tag">${escapeHtml(formatTipoAtivoLabel(a.tipoAtivo || a.assetType))}</span>
                 </div>
                 <div>
-                  <strong>${brl(a._val)}</strong>
+                  <strong>${fmtCur(a._val)}</strong>
                   <span class="cell-sub" style="margin-left:6px;">${pct(a._weight)}</span>
                 </div>
               </div>
@@ -1313,16 +1663,18 @@ function renderProximosProventosSnippet() {
 
 async function loadProventosAgenda(silent = false) {
   if (!state.user) return;
+  const period = state.proventosPeriod || '1A';
+  const cur = state.displayCurrency === 'USD' ? 'USD' : 'BRL';
   try {
-    const res = await apiFetch('/api/carteira/proventos-agenda?moeda=BRL');
+    const res = await apiFetch(`/api/carteira/proventos-agenda?moeda=${encodeURIComponent(cur)}&periodo=${encodeURIComponent(period)}`);
     if (res.ok) {
       state.proventosData = await res.json();
     } else if (!silent) {
-      state.proventosData = { totalRecebido12m: 0, mediaMensal12m: 0, yieldOnCost12mPct: 0, proximosProventos: [], historicoRecebidos: [], porAtivo: [] };
+      state.proventosData = { moeda: cur, totalRecebido12m: 0, mediaMensal12m: 0, yieldOnCost12mPct: 0, proximosProventos: [], historicoRecebidos: [], porAtivo: [] };
     }
   } catch (_) {
     if (!silent) {
-      state.proventosData = { totalRecebido12m: 0, mediaMensal12m: 0, yieldOnCost12mPct: 0, proximosProventos: [], historicoRecebidos: [], porAtivo: [] };
+      state.proventosData = { moeda: cur, totalRecebido12m: 0, mediaMensal12m: 0, yieldOnCost12mPct: 0, proximosProventos: [], historicoRecebidos: [], porAtivo: [] };
     }
   }
   renderPortfolioResumo();
@@ -1331,18 +1683,21 @@ async function loadProventosAgenda(silent = false) {
 
 function renderProventosTab() {
   const data = state.proventosData || {};
+  const cur = data.moeda || state.displayCurrency || 'BRL';
+  const fmtCur = (v) => fmtMoney(v, cur);
+  const curSym = cur === 'USD' ? 'US$' : 'R$';
   const kpiEl = document.getElementById('proventos-kpis');
   const agendaEl = document.getElementById('proventos-agenda-list');
   const tbody = document.getElementById('proventos-por-ativo-body');
 
   if (kpiEl) {
     kpiEl.innerHTML = [
-      { label: 'Total Recebido (12m)', value: brl(data.totalRecebido12m || 0), cls: Number(data.totalRecebido12m) > 0 ? 'positive' : '', sub: 'Dividendos, JCP e rendimentos de FIIs' },
-      { label: 'Média Mensal (12m)', value: `${brl(data.mediaMensal12m || 0)}/mês`, cls: Number(data.mediaMensal12m) > 0 ? 'positive' : '', sub: 'Fluxo médio mensal de renda passiva' },
-      { label: 'Yield on Cost (12m)', value: pct(data.yieldOnCost12mPct || 0), cls: 'positive', sub: 'Proventos 12m sobre custo médio investido' }
+      { label: `Total Recebido (12m · ${cur})`, tip: 'rendaPassiva', value: fmtCur(data.totalRecebido12m || 0), cls: Number(data.totalRecebido12m) > 0 ? 'positive' : '', sub: 'Dividendos, JCP e rendimentos de FIIs/REITs' },
+      { label: 'Média Mensal (12m)', tip: 'dy', value: `${fmtCur(data.mediaMensal12m || 0)}/mês`, cls: Number(data.mediaMensal12m) > 0 ? 'positive' : '', sub: 'Fluxo médio mensal de renda passiva' },
+      { label: 'Yield on Cost (12m)', tip: 'yoc', value: pct(data.yieldOnCost12mPct || 0), cls: 'positive', sub: 'Proventos 12m sobre custo médio investido' }
     ].map(k => `
       <div class="card kpi-card">
-        <div class="kpi-label">${k.label}</div>
+        <div class="kpi-label">${k.label}${bmTipHtml(k.tip)}</div>
         <div class="kpi-value ${k.cls}">${k.value}</div>
         <div class="kpi-sub">${k.sub}</div>
       </div>
@@ -1382,10 +1737,18 @@ function renderProventosTab() {
   }
 
   const hist = Array.isArray(data.historicoRecebidos) ? data.historicoRecebidos : [];
+  const provPeriod = state.proventosPeriod || '1A';
+  const histHintEl = document.getElementById('proventos-history-hint');
+  if (histHintEl) {
+    const isLong = ['5A', '10A', 'MAX'].includes(provPeriod);
+    histHintEl.textContent = isLong
+      ? `Total anual recebido em ${curSym} (${provPeriod === 'MAX' ? 'histórico completo' : provPeriod}) · ${hist.length} pagamentos`
+      : `Evolução mensal em ${curSym} (${provPeriod}) · ${hist.length} pagamentos`;
+  }
   drawDividendChart('proventos-history-chart', hist.map(h => ({
     date: h.dataPagamento || h.mes || h.month || h.date || h.data || h.label,
     amount: h.valorTotal ?? h.valor ?? h.total ?? h.amount ?? h.value ?? 0
-  })), { moeda: data.moeda || 'BRL' });
+  })), { moeda: cur, period: provPeriod, groupByMonth: !['5A', '10A', 'MAX'].includes(provPeriod), unitLabel: 'Total recebido' });
 
   const porAtivo = Array.isArray(data.porAtivo) ? data.porAtivo : [];
   if (tbody) {
@@ -1441,16 +1804,11 @@ async function loadMetasCarteira() {
     if (m.percentualAtual != null) actuals[key] = Number(m.percentualAtual);
   });
 
-  // Se nao houver metas ainda, inicializa com a alocacao atual ou padrao 50/50
+  // Garante que metas padrao iniciais sempre somem exatamente 100,00%
+  const DEFAULT_METAS_100 = { ACAO: 40, FII: 30, ETF: 5, BDR: 0, RENDA_FIXA: 10, TESOURO_SELIC: 5, FUNDO: 0, GLOBAL: 10 };
   const sumDraft = METAS_CLASS_ORDER.reduce((acc, k) => acc + (Number(draft[k]) || 0), 0);
-  if (sumDraft <= 0) {
-    METAS_CLASS_ORDER.forEach(k => { draft[k] = 0; });
-    if (slices.length) {
-      slices.forEach(s => { draft[s.key] = Number(s.pct.toFixed(2)); });
-    } else {
-      draft.ACAO = 50;
-      draft.FII = 50;
-    }
+  if (sumDraft <= 0 || (!data?.personalizada && Math.abs(sumDraft - 100) >= 0.005)) {
+    METAS_CLASS_ORDER.forEach(k => { draft[k] = DEFAULT_METAS_100[k] ?? 0; });
   } else {
     METAS_CLASS_ORDER.forEach(k => {
       if (draft[k] == null) draft[k] = 0;
@@ -1461,14 +1819,17 @@ async function loadMetasCarteira() {
   state.metasActuals = actuals;
 
   const modoSel = document.getElementById('metas-modo-alocacao');
-  if (modoSel) modoSel.value = state.aporteFilters.modoAlocacao || 'HIBRIDO';
+  if (modoSel) {
+    modoSel.value = state.aporteFilters.modoAlocacao || 'HIBRIDO';
+    refreshCustomSelect(modoSel);
+  }
 
   renderMetasEditor();
 
   const donutBox = document.getElementById('metas-donut-container');
   if (donutBox) {
     const alloc = computeAllocationSlices(state.portfolioData || {});
-    renderInteractiveDonut(donutBox, alloc.slices, alloc.total, { idPrefix: 'metas-donut' });
+    renderInteractiveDonut(donutBox, alloc.slices, alloc.total, { idPrefix: 'metas-donut', moeda: state.portfolioData?.moeda || state.displayCurrency });
   }
 }
 
@@ -1673,31 +2034,35 @@ function renderImpostoRenda(data, mes) {
     kpiEl.innerHTML = [
       {
         label: `Vendas Ações (${mesRef})`,
+        tip: 'isentometro',
         value: brl(vendasAcoes),
         cls: statusCls,
         sub: `${pct(percUsado)} do limite de ${brl(limiteIsencao)} · ${statusTextMap[statusIsencao] || statusIsencao}`
       },
       {
         label: 'Saldo Restante de Isenção',
+        tip: 'isentometro',
         value: brl(saldoRestante),
         cls: saldoRestante > 0 ? 'positive' : 'negative',
         sub: `Limite mensal Swing Trade Ações: ${brl(limiteIsencao)}`
       },
       {
         label: 'Lucro / Prejuízo no Mês',
+        tip: 'resultado',
         value: `${lucroTotal >= 0 ? '+' : ''}${brl(lucroTotal)}`,
         cls: lucroTotal > 0 ? 'positive' : (lucroTotal < 0 ? 'negative' : ''),
         sub: data?.fxRateUsdBrl ? `USD/BRL ref.: ${Number(data.fxRateUsdBrl).toFixed(2).replace('.', ',')}` : 'Consolidado por classe'
       },
       {
         label: 'Imposto Estimado (DARF 6015)',
+        tip: 'isentometro',
         value: brl(impostoTotalEstimado),
         cls: impostoTotalEstimado > 0 ? 'negative' : '',
         sub: impostoTotalEstimado > 0 ? 'Apuração estimada para o mês' : 'Nenhum DARF devido no mês'
       }
     ].map(k => `
       <div class="card kpi-card">
-        <div class="kpi-label">${k.label}</div>
+        <div class="kpi-label">${k.label}${bmTipHtml(k.tip)}</div>
         <div class="kpi-value ${k.cls}">${k.value}</div>
         <div class="kpi-sub">${k.sub}</div>
       </div>
@@ -1706,23 +2071,22 @@ function renderImpostoRenda(data, mes) {
 
   if (monthlyBody) {
     if (!porClasse.length) {
-      monthlyBody.innerHTML = `<tr><td colspan="7" style="text-align:center; color:var(--muted); padding:22px;">Nenhuma venda apurada em ${escapeHtml(mesRef)}.</td></tr>`;
+      monthlyBody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--muted); padding:22px;">Nenhuma venda apurada em ${escapeHtml(mesRef)}.</td></tr>`;
     } else {
       monthlyBody.innerHTML = porClasse.map(c => {
         const vendas = Number(c.totalVendasBrl ?? c.vendasBrl ?? 0);
         const lucro = Number(c.lucroPrejuizoLiquidoBrl ?? c.lucroPrejuizoBrl ?? 0);
+        const aliq = Number(c.aliquotaReferenciaPct ?? c.aliquotaPct ?? 0);
         const darf = Number(c.impostoEstimadoBrl ?? 0);
         const isento = Boolean(c.isento);
-        const aliq = Number(c.aliquotaReferenciaPct ?? c.aliquotaPct ?? 0);
         return `
           <tr>
-            <td class="tabular"><strong>${escapeHtml(mesRef)}</strong></td>
             <td><span class="tipo-tag">${escapeHtml(formatTipoAtivoLabel(c.classe))}</span></td>
             <td class="num">${brl(vendas)}</td>
             <td class="num" style="color:${lucro >= 0 ? 'var(--buy)' : 'var(--avoid)'}">${lucro >= 0 ? '+' : ''}${brl(lucro)}</td>
             <td class="num">${pct(aliq)}</td>
-            <td><span class="badge ${isento ? 'ISENTO' : 'ALERTA'}">${isento ? 'ISENTO' : 'TRIBUTÁVEL'}</span></td>
             <td class="num"><strong>${brl(darf)}</strong></td>
+            <td><span class="badge ${isento ? 'ISENTO' : 'ALERTA'}">${isento ? 'Isento' : 'Tributável'}</span></td>
           </tr>
         `;
       }).join('');
@@ -1876,6 +2240,8 @@ function renderPortfolioTable() {
     return;
   }
 
+  const portfolioMoeda = d.moeda || state.displayCurrency || 'BRL';
+
   document.getElementById('portfolio-body').innerHTML = filtered.map(a => {
     const ev = a.evaluation || {};
     const verdict = resolveVerdict(a, ev);
@@ -1886,22 +2252,44 @@ function renderPortfolioTable() {
     const weightPct = totalPortfolioVal > 0 ? (posVal / totalPortfolioVal) * 100 : 0;
     const hasCeiling = Number(ev.applicableCeiling) > 0;
     const ceilingText = hasCeiling ? fmtMoney(ev.applicableCeiling, assetMoeda) : (isGlobal ? 'N/A' : '—');
-    const marginOrSpread = isFii
-      ? `P/VP ${ev.pvpRatio ?? '—'}x · ${Number(ev.spreadOverNtnbPp || 0) >= 0 ? '+' : ''}${ev.spreadOverNtnbPp ?? 0} p.p.`
-      : (isGlobal && !hasCeiling
-        ? 'N/A'
-        : `${Number(ev.safetyMarginPct || 0) >= 0 ? '+' : ''}${ev.safetyMarginPct ?? 0}%`);
+    const qtyNum = Number(a.quantity || 0);
+    const qtyText = Number.isInteger(qtyNum)
+      ? qtyNum.toLocaleString('pt-BR')
+      : qtyNum.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+
+    let marginOrSpreadHtml = '<span style="color:var(--muted)">—</span>';
+    if (isFii) {
+      const spVal = ev.spreadOverNtnbPp != null && Number.isFinite(Number(ev.spreadOverNtnbPp))
+        ? Number(ev.spreadOverNtnbPp)
+        : null;
+      const pvpVal = ev.pvpRatio != null && Number.isFinite(Number(ev.pvpRatio))
+        ? Number(ev.pvpRatio)
+        : null;
+      const spHtml = spVal != null
+        ? `<span class="${spVal >= 0 ? 'margin-val-pos' : 'margin-val-neg'}">${spVal >= 0 ? '+' : ''}${spVal.toFixed(2).replace('.', ',')} p.p.</span>`
+        : '<span style="color:var(--muted)">—</span>';
+      const pvpCls = pvpVal == null ? '' : (pvpVal <= 1.0 ? 'is-discount' : 'is-premium');
+      const pvpHtml = pvpVal != null
+        ? `<span class="fii-pvp-badge ${pvpCls}">P/VP ${pvpVal.toFixed(2).replace('.', ',')}x</span>`
+        : '<span class="fii-pvp-badge">P/VP —</span>';
+      marginOrSpreadHtml = `<div class="fii-spread-cell">${spHtml}${pvpHtml}</div>`;
+    } else if (isGlobal && !hasCeiling) {
+      marginOrSpreadHtml = '<span style="color:var(--muted)">N/A</span>';
+    } else if (ev.safetyMarginPct != null && Number.isFinite(Number(ev.safetyMarginPct))) {
+      const mVal = Number(ev.safetyMarginPct);
+      marginOrSpreadHtml = `<span class="${mVal >= 0 ? 'margin-val-pos' : 'margin-val-neg'}">${mVal >= 0 ? '+' : ''}${mVal.toFixed(2).replace('.', ',')}%</span>`;
+    }
 
     return `
       <tr class="clickable-row" data-open-ticker="${escapeHtml(a.ticker)}">
         <td><strong>${escapeHtml(a.ticker)}</strong><div class="cell-sub">${escapeHtml(a.sector || '')}</div></td>
         <td><span class="tipo-tag">${escapeHtml(formatTipoAtivoLabel(a.tipoAtivo || a.assetType))}</span></td>
-        <td class="num">${a.quantity}</td>
+        <td class="num">${qtyText}</td>
         <td class="num">${fmtMoney(a.averagePrice, assetMoeda)}</td>
         <td class="num">${fmtMoney(a.currentPrice, assetMoeda)}</td>
-        <td class="num"><strong>${brl(posVal)}</strong><div class="cell-sub">${pct(weightPct)}</div></td>
+        <td class="num"><strong>${fmtMoney(posVal, portfolioMoeda)}</strong><div class="cell-sub">${pct(weightPct)}</div></td>
         <td class="num">${ceilingText}</td>
-        <td class="num">${marginOrSpread}</td>
+        <td class="num">${marginOrSpreadHtml}</td>
         <td class="num"><strong>${ev.candivestScore ?? '—'}</strong></td>
         <td><span class="badge ${verdict}">${verdict}</span></td>
         <td class="num">
@@ -1984,6 +2372,7 @@ function populateOppSectorDropdown(setores) {
     .join('');
   select.innerHTML = optionsHtml;
   select.value = uniqueSectors.includes(current) ? current : '';
+  refreshCustomSelect(select);
 }
 
 async function loadOpportunitiesNow() {
@@ -1994,6 +2383,7 @@ async function loadOpportunitiesNow() {
 
   const f = state.oppFilters;
   const params = new URLSearchParams();
+  params.set('mercado', 'B3');
   if (f.tiposAtivo.length && !f.tiposAtivo.includes('TODOS')) {
     params.set('tiposAtivo', f.tiposAtivo.join(','));
   }
@@ -2093,19 +2483,27 @@ async function loadOpportunitiesNow() {
           : `<span style="color:var(--muted)"${ceilingTitle}>${isGlobal ? 'N/A' : '—'}</span>`;
 
         let marginHtml = '<span style="color:var(--muted)">—</span>';
+        const isFiiItem = String(tipoKey || '').toUpperCase() === 'FII' || String(item.assetType || '').toUpperCase().startsWith('FII');
         if (isGlobal && !hasCeiling) {
           if (item.pl != null && Number.isFinite(Number(item.pl)) && Number(item.pl) > 0) {
-            marginHtml = `<span style="color:var(--text-secondary)">P/L ${Number(item.pl).toFixed(1).replace('.', ',')}x</span>`;
+            marginHtml = `<span style="color:var(--text-secondary)">P/L ${Number(item.pl).toFixed(2).replace('.', ',')}x</span>`;
           } else {
             marginHtml = '<span style="color:var(--muted)">N/A</span>';
           }
+        } else if (isFiiItem && item.spreadNtnbPp != null && Number.isFinite(Number(item.spreadNtnbPp))) {
+          const sp = Number(item.spreadNtnbPp);
+          const pvpVal = item.pvp != null && Number.isFinite(Number(item.pvp)) && Number(item.pvp) > 0 ? Number(item.pvp) : null;
+          const spHtml = `<span class="${sp >= 0 ? 'margin-val-pos' : 'margin-val-neg'}">${sp >= 0 ? '+' : ''}${sp.toFixed(2).replace('.', ',')} p.p.</span>`;
+          const pvpHtml = pvpVal != null
+            ? `<span class="fii-pvp-badge ${pvpVal <= 1.0 ? 'is-discount' : 'is-premium'}">P/VP ${pvpVal.toFixed(2).replace('.', ',')}x</span>`
+            : '';
+          marginHtml = `<div class="fii-spread-cell">${spHtml}${pvpHtml}</div>`;
         } else if (item.margemSegurancaPct != null && Number.isFinite(Number(item.margemSegurancaPct))) {
           const m = Number(item.margemSegurancaPct);
-          const color = m >= 0 ? 'var(--buy)' : 'var(--avoid)';
-          marginHtml = `<span style="color:${color}; font-weight:600">${m >= 0 ? '+' : ''}${m.toFixed(2).replace('.', ',')}%</span>`;
+          marginHtml = `<span class="${m >= 0 ? 'margin-val-pos' : 'margin-val-neg'}">${m >= 0 ? '+' : ''}${m.toFixed(2).replace('.', ',')}%</span>`;
         } else if (item.spreadNtnbPp != null && Number.isFinite(Number(item.spreadNtnbPp))) {
           const sp = Number(item.spreadNtnbPp);
-          marginHtml = `${sp >= 0 ? '+' : ''}${sp.toFixed(2).replace('.', ',')} p.p.`;
+          marginHtml = `<span class="${sp >= 0 ? 'margin-val-pos' : 'margin-val-neg'}">${sp >= 0 ? '+' : ''}${sp.toFixed(2).replace('.', ',')} p.p.</span>`;
         }
 
         const scoreHtml = (item.score != null && Number.isFinite(Number(item.score)))
@@ -2190,7 +2588,7 @@ async function syncMarketCatalog() {
     showToast(`Mercado B3 atualizado: ${data.totalCatalogo ?? 0} ativos no catálogo${durSec}.${avisos}`);
 
     state.oppFilters.pagina = 1;
-    await Promise.all([loadOpportunitiesNow(), loadAporteSugestao()]);
+    await Promise.all([loadOpportunitiesNow(), loadGlobalOpportunities(), loadAporteSugestao()]);
   } catch (err) {
     if (err.message !== 'NAO_AUTENTICADO') {
       showToast('Erro de comunicação ao sincronizar o mercado B3.');
@@ -2198,6 +2596,224 @@ async function syncMarketCatalog() {
   } finally {
     btn.disabled = false;
     btn.textContent = originalLabel;
+  }
+}
+
+/* ==========================================================================
+   5b. Mercado Global (EUA · US$) — GET /api/global/oportunidades
+   ========================================================================== */
+
+function syncGlobalChipHighlights() {
+  document.querySelectorAll('[data-global-quick]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.globalQuick === state.globalFilters.quick);
+  });
+  document.querySelectorAll('[data-global-verdict]').forEach(btn => {
+    btn.classList.toggle('active', state.globalFilters.vereditos.includes(btn.dataset.globalVerdict));
+  });
+}
+
+function populateGlobalSectorDropdown(setores) {
+  const select = document.getElementById('global-sector-select');
+  if (!select || !Array.isArray(setores)) return;
+  const current = state.globalFilters.setor || '';
+  const uniqueSectors = [...new Set(setores.filter(Boolean).map(String))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const optionsHtml = ['<option value="">Todos os setores</option>']
+    .concat(uniqueSectors.map(s => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`))
+    .join('');
+  select.innerHTML = optionsHtml;
+  select.value = uniqueSectors.includes(current) ? current : '';
+  refreshCustomSelect(select);
+}
+
+function updateGlobalCounters(data) {
+  const totalGlobal = Number(data.totalGlobal ?? data.totalFiltrado ?? 0);
+  const tabCountEl = document.getElementById('tab-global-count');
+  if (tabCountEl) tabCountEl.textContent = String(totalGlobal);
+
+  const bySub = data.totaisPorSubClasse || {};
+  const byTag = data.totaisPorTag || {};
+  document.querySelectorAll('[data-global-count]').forEach(el => {
+    const key = el.dataset.globalCount;
+    let val = 0;
+    if (key === 'TODOS') val = totalGlobal;
+    else if (key.startsWith('TAG:')) val = Number(byTag[key.slice(4)] || 0);
+    else val = Number(bySub[key] || 0);
+    el.textContent = String(val);
+  });
+
+  const byVerdict = data.totaisPorVeredito || {};
+  document.querySelectorAll('[data-global-vcount]').forEach(el => {
+    const key = el.dataset.globalVcount;
+    const val = key === 'TODOS' ? totalGlobal : Number(byVerdict[key] || 0);
+    el.textContent = String(val);
+  });
+}
+
+async function loadGlobalOpportunities() {
+  if (!state.user) return;
+  const tbody = document.getElementById('global-body');
+  if (!tbody) return;
+
+  const f = state.globalFilters;
+  const params = new URLSearchParams();
+  if (f.quick && f.quick !== 'TODOS') {
+    if (f.quick.startsWith('TAG:')) {
+      params.set('tag', f.quick.slice(4));
+    } else {
+      params.set('subClasse', f.quick);
+    }
+  }
+  if (f.vereditos.length && !f.vereditos.includes('TODOS')) {
+    params.set('veredito', f.vereditos.join(','));
+  }
+  if (f.setor) params.set('setor', f.setor);
+  if (f.busca && f.busca.trim()) params.set('busca', f.busca.trim());
+  params.set('ordenar', f.ordenar || 'SCORE');
+  params.set('tamanho', String(f.limite ?? 20));
+  params.set('pagina', String(f.pagina || 1));
+
+  try {
+    const res = await apiFetch(`/api/global/oportunidades?${params.toString()}`);
+    const data = await res.json();
+    if (!res.ok) {
+      showToast(data.message || 'Não foi possível carregar o mercado Global (EUA).');
+      return;
+    }
+
+    state.globalData = data;
+    const fxRate = Number(data.fxRateUsdBrl || state.fxRateUsdBrl || 5.50);
+    if (fxRate > 0) {
+      state.fxRateUsdBrl = fxRate;
+      syncCurrencySwitchers();
+    }
+    const t10y = Number(data.usTreasury10y ?? 4.20);
+    const totalGlobal = Number(data.totalGlobal ?? 0);
+    const totalFiltrado = Number(data.totalFiltrado ?? 0);
+    const items = Array.isArray(data.items) ? data.items : [];
+    items.forEach(it => {
+      if (it && it.ticker) {
+        const tk = String(it.ticker).toUpperCase();
+        state.globalItemsByTicker[tk] = it;
+        state.oppItemsByTicker[tk] = it;
+      }
+    });
+
+    updateGlobalCounters(data);
+    populateGlobalSectorDropdown(data.setoresDisponiveis);
+
+    const statusPill = document.getElementById('global-status-pill');
+    if (statusPill) {
+      statusPill.textContent = `● Mercado EUA (${formatSyncedTime(data.syncedAtIso)}) · ${totalGlobal} ativos USD`;
+    }
+    const fxPill = document.getElementById('global-fx-pill');
+    if (fxPill) {
+      fxPill.innerHTML = `Dólar USD/BRL: <strong>${brl(fxRate)}</strong>`;
+    }
+    const t10Pill = document.getElementById('global-t10y-pill');
+    if (t10Pill) {
+      t10Pill.innerHTML = `US Treasury 10Y${bmTipHtml('treasury10y')}: <strong>${pct(t10y)} a.a.</strong>`;
+    }
+    const totalPill = document.getElementById('global-total-pill');
+    if (totalPill) {
+      totalPill.innerHTML = `<strong>${totalGlobal}</strong> ativos globais`;
+    }
+
+    const summaryEl = document.getElementById('global-results-summary');
+    if (summaryEl) {
+      summaryEl.innerHTML = `Exibindo <strong>${items.length}</strong> de <strong>${totalFiltrado}</strong> ativos americanos (${totalGlobal} monitorados em USD)`;
+    }
+
+    if (!items.length) {
+      tbody.innerHTML = `
+        <tr>
+          <td colspan="8" style="text-align:center; color:var(--muted); padding:28px;">
+            Nenhum ativo americano encontrado para os filtros aplicados. Tente limpar a busca ou trocar a sub-classe/tag.
+          </td>
+        </tr>
+      `;
+    } else {
+      tbody.innerHTML = items.map(item => {
+        const verdict = resolveVerdict(item);
+        const subKey = String(item.subClasse || item.assetType || 'STOCK_US').toUpperCase();
+        const subLabel = SUBCLASSE_META[subKey]?.label || subKey;
+        const tags = Array.isArray(item.tags) ? item.tags : [];
+        const priceUsd = Number(item.price || 0);
+        const approxBrl = priceUsd > 0 && fxRate > 0 ? priceUsd * fxRate : 0;
+
+        const dyVal = Number(item.dyPct);
+        const dyText = (Number.isFinite(dyVal) && dyVal > 0) ? pct(dyVal) : '—';
+
+        const plVal = item.pl != null ? Number(item.pl) : NaN;
+        const plText = (Number.isFinite(plVal) && plVal > 0 && subKey !== 'ETF_US')
+          ? `${plVal.toFixed(1).replace('.', ',')}x`
+          : (subKey === 'ETF_US' ? 'N/A' : '—');
+
+        const roeVal = item.roePct != null ? Number(item.roePct) : NaN;
+        const roeText = (Number.isFinite(roeVal) && subKey !== 'ETF_US')
+          ? pct(roeVal)
+          : (subKey === 'ETF_US' ? 'N/A' : '—');
+
+        const inPortBadge = item.inPortfolio
+          ? '<span class="tipo-tag fora">Carteira</span>'
+          : '';
+        const highlightTags = [];
+        if (tags.includes('BIG_TECH')) highlightTags.push('<span class="global-tag-chip">Big Tech / IA</span>');
+        if (tags.includes('DIVIDEND_KING')) highlightTags.push('<span class="global-tag-chip">Dividend King</span>');
+        else if (tags.includes('RENDA_MENSAL')) highlightTags.push('<span class="global-tag-chip">Mensal USD</span>');
+
+        return `
+          <tr class="clickable-row" data-open-ticker="${escapeHtml(item.ticker)}">
+            <td>
+              <div class="opp-ticker-row">
+                <strong>${escapeHtml(item.ticker)}</strong>
+                ${inPortBadge}
+              </div>
+              <div class="opp-name-sub" title="${escapeHtml(item.name || '')}">${escapeHtml(item.name || '')}</div>
+            </td>
+            <td>
+              <div class="global-sub-cell">
+                <div class="global-sub-top">
+                  <span class="subclasse-pill ${escapeHtml(subKey)}">${escapeHtml(subLabel)}</span>
+                  ${highlightTags.join('')}
+                </div>
+                <span class="cell-sub" style="color:var(--text-secondary)">${escapeHtml(item.sector || '—')}</span>
+              </div>
+            </td>
+            <td class="num">
+              <strong>${priceUsd > 0 ? usd(priceUsd) : '—'}</strong>
+              ${approxBrl > 0 ? `<div class="brl-approx-sub">≈ ${brl(approxBrl)}</div>` : ''}
+            </td>
+            <td class="num">${dyText}</td>
+            <td class="num">${plText}</td>
+            <td class="num">${roeText}</td>
+            <td class="num"><strong>${item.score != null ? item.score : '—'}</strong></td>
+            <td><span class="badge ${verdict}">${verdict}</span></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    // Paginacao Global
+    const pagWrap = document.getElementById('global-pagination');
+    const pageInfo = document.getElementById('global-page-info');
+    const prevBtn = document.getElementById('global-prev-page');
+    const nextBtn = document.getElementById('global-next-page');
+    const currentPage = Math.max(1, Number(data.pagina ?? f.pagina ?? 1));
+    const totalPages = Math.max(1, Number(data.totalPaginas ?? 1));
+    state.globalFilters.pagina = currentPage;
+
+    if (pagWrap) {
+      const showPag = Number(f.limite) > 0 && totalPages > 1;
+      pagWrap.classList.toggle('hidden', !showPag);
+      if (pageInfo) pageInfo.textContent = `Página ${currentPage} de ${totalPages}`;
+      if (prevBtn) prevBtn.disabled = currentPage <= 1;
+      if (nextBtn) nextBtn.disabled = currentPage >= totalPages;
+    }
+  } catch (err) {
+    if (err.message !== 'NAO_AUTENTICADO') {
+      const statusPill = document.getElementById('global-status-pill');
+      if (statusPill) statusPill.textContent = '● Erro ao consultar mercado EUA';
+    }
   }
 }
 
@@ -2254,7 +2870,7 @@ async function searchQaAutocomplete(query) {
   let results = localMatches;
   if (results.length < 5) {
     try {
-      const res = await apiFetch(`/api/oportunidades?busca=${encodeURIComponent(q)}&limite=8&pagina=1`);
+      const res = await apiFetch(`/api/oportunidades?mercado=TODOS&busca=${encodeURIComponent(q)}&limite=8&pagina=1`);
       if (res.ok) {
         const data = await res.json();
         const items = Array.isArray(data.items) ? data.items : [];
@@ -2746,6 +3362,10 @@ async function openAssetDetail(rawTicker) {
     addBtn.dataset.prefillTicker = body.ticker;
     addBtn.textContent = body.inPortfolio ? `+ Novo Aporte em ${body.ticker}` : `+ Adicionar ${body.ticker}`;
 
+    state.assetDetail = body;
+    state.assetPricePeriod = body.periodo || '1A';
+    state.assetDivPeriod = body.periodo || '1A';
+
     renderAssetDetailContent(body);
     setAiFocus(body.ticker);
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -2791,7 +3411,8 @@ function renderAssetDetailContent(a) {
   const assetMoeda = resolveAssetCurrency(a, tipoKey);
   const isGlobal = assetMoeda === 'USD' || normalizeAssetClassKey(tipoKey, assetMoeda) === 'GLOBAL';
   const currencySym = assetMoeda === 'USD' ? 'US$' : 'R$';
-  const isFii = String(tipoKey).toUpperCase().startsWith('FII');
+  const isB3Stock = /^[A-Z]{4}[345678]$/.test(String(a.ticker || '').trim().toUpperCase());
+  const isFii = !isB3Stock && String(tipoKey).toUpperCase().startsWith('FII');
   const isFixedIncome = isFixedIncomeType(tipoKey);
   const verdict = resolveVerdict(a, ev);
   const camposFaltantes = getCamposFaltantes(a, ev);
@@ -2847,26 +3468,56 @@ function renderAssetDetailContent(a) {
       { label: 'Classe', val: formatTipoAtivoLabel(tipoKey) }
     ];
   } else if (isGlobal) {
+    const subKey = String(a.subClasse || a.assetType || cachedOpp?.subClasse || cachedOpp?.assetType || 'STOCK_US').toUpperCase();
+    const subLabel = SUBCLASSE_META[subKey]?.label || subKey;
+    const fxRate = Number(a.fxRateUsdBrl || state.fxRateUsdBrl || 5.50);
+    const approxBrl = Number(a.currentPrice || 0) * fxRate;
+    const t10y = Number(a.usTreasury10y ?? 4.20);
     const spreadT10 = ev.spreadOverNtnbPp != null && Number.isFinite(Number(ev.spreadOverNtnbPp))
       ? `${Number(ev.spreadOverNtnbPp) >= 0 ? '+' : ''}${Number(ev.spreadOverNtnbPp).toFixed(2).replace('.', ',')} p.p.`
       : 'N/A';
     const pvpGlobal = ev.pvpRatio != null && Number(ev.pvpRatio) > 0
       ? `${Number(ev.pvpRatio).toFixed(2).replace('.', ',')}x`
       : 'N/A';
-    const plGlobal = cachedOpp?.pl != null && Number(cachedOpp.pl) > 0
-      ? `${Number(cachedOpp.pl).toFixed(1).replace('.', ',')}x`
+    const plRaw = a.pl ?? cachedOpp?.pl ?? null;
+    const plGlobal = plRaw != null && Number(plRaw) > 0
+      ? `${Number(plRaw).toFixed(1).replace('.', ',')}x`
       : 'N/A';
-    specs = [
-      { label: 'Cotacao Atual (USD)', val: fmtMoney(a.currentPrice, 'USD') },
-      { label: 'Preco-Teto (Barsi)', val: 'N/A', sub: 'Teto Barsi 6% nao aplicado a ativos globais em USD' },
-      { label: 'P/L (USD)', val: plGlobal },
-      { label: 'ROE / Div.EBITDA', val: a.roePct != null && Number(a.roePct) > 0 ? `${pct(a.roePct)} · ${divEbitdaFmt}` : (divEbitdaFmt !== 'N/D' ? `N/D · ${divEbitdaFmt}` : 'N/D') },
-      { label: 'Dividend Yield (12m)', val: pct(a.dividendYield12mPct) },
-      { label: 'Spread vs Treasury 10Y', val: spreadT10 },
-      { label: 'P/VP', val: pvpGlobal },
-      { label: 'Liquidez Diaria (USD)', val: a.dailyLiquidity > 0 ? fmtMoney(a.dailyLiquidity, 'USD') : 'N/D' },
-      { label: a.inPortfolio ? 'Seu Yield on Cost' : 'Posicao Atual', val: a.inPortfolio ? pct(a.yieldOnCostPct) : 'Fora da carteira' }
-    ];
+
+    if (subKey === 'ETF_US') {
+      specs = [
+        { label: 'Cotação Atual (US$)', val: usd(a.currentPrice), sub: approxBrl > 0 ? `≈ ${brl(approxBrl)} (USD/BRL ${fxRate.toFixed(2).replace('.', ',')})` : '' },
+        { label: 'Sub-classe Global', val: subLabel, sub: 'Tese Global USD · diversificação em dólar' },
+        { label: 'Categoria / Exposição', val: a.sector || 'ETF EUA' },
+        { label: 'DY (USD · 12m)', tip: 'dy', val: Number(a.dividendYield12mPct) > 0 ? pct(a.dividendYield12mPct) : '0,00%' },
+        { label: `Spread vs Treasury 10Y (${pct(t10y)})`, tip: 'treasury10y', val: spreadT10 },
+        { label: 'Liquidez Diária (USD)', val: a.dailyLiquidity > 0 ? usd(a.dailyLiquidity) : 'N/D' },
+        { label: a.inPortfolio ? 'Seu Yield on Cost' : 'Posição Atual', tip: 'yoc', val: a.inPortfolio ? pct(a.yieldOnCostPct) : 'Fora da carteira' }
+      ];
+    } else if (subKey === 'REIT_US') {
+      specs = [
+        { label: 'Cotação Atual (US$)', val: usd(a.currentPrice), sub: approxBrl > 0 ? `≈ ${brl(approxBrl)} (USD/BRL ${fxRate.toFixed(2).replace('.', ',')})` : '' },
+        { label: 'Sub-classe Global', val: subLabel, sub: 'Avaliado por DY USD vs Treasury 10Y + P/VP + Dívida' },
+        { label: 'DY (USD · 12m)', tip: 'dy', val: pct(a.dividendYield12mPct) },
+        { label: `Spread vs Treasury 10Y (${pct(t10y)})`, tip: 'treasury10y', val: spreadT10 },
+        { label: 'P/VP (USD)', tip: 'pvp', val: pvpGlobal },
+        { label: 'Dív. Líq. / EBITDA', tip: 'divEbitda', val: divEbitdaFmt },
+        { label: 'Liquidez Diária (USD)', val: a.dailyLiquidity > 0 ? usd(a.dailyLiquidity) : 'N/D' },
+        { label: a.inPortfolio ? 'Seu Yield on Cost' : 'Posição Atual', tip: 'yoc', val: a.inPortfolio ? pct(a.yieldOnCostPct) : 'Fora da carteira' }
+      ];
+    } else {
+      specs = [
+        { label: 'Cotação Atual (US$)', val: usd(a.currentPrice), sub: approxBrl > 0 ? `≈ ${brl(approxBrl)} (USD/BRL ${fxRate.toFixed(2).replace('.', ',')})` : '' },
+        { label: 'Sub-classe Global', val: subLabel, sub: 'Avaliado por P/L, ROE, dívida e crescimento em USD' },
+        { label: 'P/L (USD)', tip: 'pl', val: plGlobal },
+        { label: 'ROE', tip: 'roe', val: a.roePct != null && Number.isFinite(Number(a.roePct)) ? pct(a.roePct) : 'N/D' },
+        { label: 'Dív. Líq. / EBITDA', tip: 'divEbitda', val: divEbitdaFmt },
+        { label: 'DY (USD · 12m)', tip: 'dy', val: Number(a.dividendYield12mPct) > 0 ? pct(a.dividendYield12mPct) : '0,00%' },
+        { label: `Spread vs Treasury 10Y (${pct(t10y)})`, tip: 'treasury10y', val: spreadT10 },
+        { label: 'Liquidez Diária (USD)', val: a.dailyLiquidity > 0 ? usd(a.dailyLiquidity) : 'N/D' },
+        { label: a.inPortfolio ? 'Seu Yield on Cost' : 'Posição Atual', tip: 'yoc', val: a.inPortfolio ? pct(a.yieldOnCostPct) : 'Fora da carteira' }
+      ];
+    }
   } else if (isFii) {
     const tetoAppFmt = fmtValMoney(ev.applicableCeiling);
     const tetoBarsiFmt = fmtValMoney(tetoBarsi);
@@ -2874,15 +3525,15 @@ function renderAssetDetailContent(a) {
     specs = [
       { label: 'Cotacao Atual', val: fmtMoney(a.currentPrice, assetMoeda) },
       { label: 'Teto Aplicavel (Tese)', val: tetoAppFmt, sub: unavailSub(tetoAppFmt) },
-      { label: 'Teto Barsi (6%)', val: tetoBarsiFmt, sub: unavailSub(tetoBarsiFmt) },
+      { label: 'Teto Barsi (6%)', tip: 'tetoBarsi', val: tetoBarsiFmt, sub: unavailSub(tetoBarsiFmt) },
       { label: cdiLabel, val: tetoCdiFmt, sub: unavailSub(tetoCdiFmt) },
       { label: 'CDI Referencia', val: fmtValPct(cdiPct) },
-      { label: 'P/VP Atual', val: `${ev.pvpRatio ?? '—'}x` },
+      { label: 'P/VP Atual', tip: 'pvp', val: `${ev.pvpRatio ?? '—'}x` },
       { label: 'Spread vs NTN-B', val: `${Number(ev.spreadOverNtnbPp || 0) >= 0 ? '+' : ''}${ev.spreadOverNtnbPp ?? 0} p.p.` },
-      { label: 'Dividend Yield (12m)', val: pct(a.dividendYield12mPct) },
+      { label: 'Dividend Yield (12m)', tip: 'dy', val: pct(a.dividendYield12mPct) },
       { label: 'Liquidez Diaria', val: fmtMoney(a.dailyLiquidity, assetMoeda) },
       { label: 'Vacancia', val: pct(a.vacancyRatePct) },
-      { label: a.inPortfolio ? 'Seu Yield on Cost' : 'Posicao Atual', val: a.inPortfolio ? pct(a.yieldOnCostPct) : 'Fora da carteira' }
+      { label: a.inPortfolio ? 'Seu Yield on Cost' : 'Posicao Atual', tip: 'yoc', val: a.inPortfolio ? pct(a.yieldOnCostPct) : 'Fora da carteira' }
     ];
   } else {
     const tetoConsFmt = fmtValMoney(ev.applicableCeiling);
@@ -2892,13 +3543,13 @@ function renderAssetDetailContent(a) {
     specs = [
       { label: 'Cotacao Atual', val: fmtMoney(a.currentPrice, assetMoeda) },
       { label: 'Teto Conservador', val: tetoConsFmt, sub: unavailSub(tetoConsFmt) },
-      { label: 'Teto Barsi (6%)', val: tetoBarsiFmt, sub: unavailSub(tetoBarsiFmt) },
+      { label: 'Teto Barsi (6%)', tip: 'tetoBarsi', val: tetoBarsiFmt, sub: unavailSub(tetoBarsiFmt) },
       { label: cdiLabel, val: tetoCdiFmt, sub: unavailSub(tetoCdiFmt) },
       { label: 'CDI Referencia', val: fmtValPct(cdiPct) },
-      { label: 'Numero de Graham', val: grahamFmt, sub: unavailSub(grahamFmt) },
-      { label: 'Margem de Seguranca', val: `${Number(ev.safetyMarginPct || 0) >= 0 ? '+' : ''}${ev.safetyMarginPct ?? 0}%` },
-      { label: 'Dividend Yield (12m)', val: pct(a.dividendYield12mPct) },
-      { label: 'ROE / Div.EBITDA', val: a.roePct != null && Number(a.roePct) > 0 ? `${pct(a.roePct)} · ${divEbitdaFmt}` : (divEbitdaFmt !== 'N/D' ? `N/D · ${divEbitdaFmt}` : 'N/D') }
+      { label: 'Numero de Graham', tip: 'graham', val: grahamFmt, sub: unavailSub(grahamFmt) },
+      { label: 'Margem de Seguranca', tip: 'margem', val: `${Number(ev.safetyMarginPct || 0) >= 0 ? '+' : ''}${ev.safetyMarginPct ?? 0}%` },
+      { label: 'Dividend Yield (12m)', tip: 'dy', val: pct(a.dividendYield12mPct) },
+      { label: 'ROE / Div.EBITDA', tip: 'roe', val: a.roePct != null && Number(a.roePct) > 0 ? `${pct(a.roePct)} · ${divEbitdaFmt}` : (divEbitdaFmt !== 'N/D' ? `N/D · ${divEbitdaFmt}` : 'N/D') }
     ];
   }
 
@@ -2958,6 +3609,13 @@ function renderAssetDetailContent(a) {
   const heroPriceDisplay = (isFixedIncome && rentAnualPct != null && !(Number(a.currentPrice) > 0))
     ? `${pct(rentAnualPct)} a.a.`
     : fmtMoney(a.currentPrice, assetMoeda);
+  const heroFxRate = Number(a.fxRateUsdBrl || state.fxRateUsdBrl || 5.50);
+  const heroBrlApproxHtml = (isGlobal && Number(a.currentPrice) > 0 && heroFxRate > 0)
+    ? `<div class="brl-approx-sub">≈ ${brl(Number(a.currentPrice) * heroFxRate)} (USD/BRL ${heroFxRate.toFixed(2).replace('.', ',')})</div>`
+    : '';
+  const heroSubBadgeHtml = isGlobal
+    ? `<span class="subclasse-pill ${escapeHtml(String(a.subClasse || a.assetType || 'STOCK_US').toUpperCase())}">${escapeHtml(SUBCLASSE_META[String(a.subClasse || a.assetType || 'STOCK_US').toUpperCase()]?.label || 'Global USD')}</span>`
+    : `<span class="tipo-tag">${escapeHtml(formatTipoAtivoLabel(tipoKey))}</span>`;
 
   document.getElementById('asset-detail-content').innerHTML = `
     <div class="card">
@@ -2965,13 +3623,14 @@ function renderAssetDetailContent(a) {
         <div>
           <div class="detail-title-row">
             <h2 class="detail-ticker">${escapeHtml(a.ticker)}</h2>
-            <span class="tipo-tag">${escapeHtml(formatTipoAtivoLabel(tipoKey))}</span>
+            ${heroSubBadgeHtml}
             <span class="badge ${verdict}">${badgeText}</span>
           </div>
           <div class="detail-subtitle">${escapeHtml(a.name || a.ticker)} · ${escapeHtml(a.sector || '—')}</div>
         </div>
         <div class="detail-price-box">
           <div class="detail-price">${heroPriceDisplay}</div>
+          ${heroBrlApproxHtml}
           <div class="cell-sub">Fonte cotacao: ${escapeHtml(a.quoteProvider || (isGlobal ? 'Global USD' : 'B3'))}</div>
           ${fonteDados ? `<div class="fonte-dados-tag">Fonte dados: ${escapeHtml(fonteDados)}</div>` : ''}
         </div>
@@ -2986,7 +3645,7 @@ function renderAssetDetailContent(a) {
       <div class="specs-grid">
         ${specs.map(s => `
           <div class="spec-tile"${s.sub ? ` title="${escapeHtml(s.sub)}"` : ''}>
-            <span>${s.label}</span>
+            <span>${s.label}${s.tip ? bmTipHtml(s.tip) : ''}</span>
             <strong>${s.val}</strong>
             ${s.sub ? `<small class="spec-tile-sub">${escapeHtml(s.sub)}</small>` : ''}
           </div>
@@ -2998,22 +3657,32 @@ function renderAssetDetailContent(a) {
 
     <div class="charts-grid">
       <div class="card">
-        <div class="section-head chart-head">
-          <h2 class="chart-title">Historico de Precos (12 meses)</h2>
-          <span class="section-hint">${priceCeilingForChart > 0 ? `Teto Barsi: ${fmtMoney(priceCeilingForChart, assetMoeda)}` : ''}${avgPriceForChart > 0 ? ` · PM: ${fmtMoney(avgPriceForChart, assetMoeda)}` : ''}</span>
+        <div class="section-head chart-head chart-head-with-pills">
+          <div class="chart-head-meta">
+            <h2 class="chart-title">Histórico de Preços</h2>
+            <span class="section-hint" id="asset-price-hint">${priceCeilingForChart > 0 ? `Teto Barsi: ${fmtMoney(priceCeilingForChart, assetMoeda)}` : ''}${avgPriceForChart > 0 ? ` · PM: ${fmtMoney(avgPriceForChart, assetMoeda)}` : ''}</span>
+          </div>
+          <div class="period-pills" id="asset-price-period-pills">
+            ${['6M', '1A', '2A', '5A', '10A', 'MAX'].map(p => `<button type="button" class="chip-btn ${(state.assetPricePeriod || '1A') === p ? 'active' : ''}" data-asset-price-period="${p}">${p === 'MAX' ? 'MÁX' : p}</button>`).join('')}
+          </div>
         </div>
         <div class="chart-legend">
-          <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#d4af6a"></i>Preco (${currencySym})</span>
-          ${priceCeilingForChart > 0 ? '<span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#2dd4a0"></i>Preco Teto</span>' : ''}
-          ${avgPriceForChart > 0 ? '<span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#60a5fa"></i>Preco Medio</span>' : ''}
+          <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#d4af6a"></i>Preço (${currencySym})</span>
+          ${priceCeilingForChart > 0 ? '<span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#2dd4a0"></i>Preço Teto</span>' : ''}
+          ${avgPriceForChart > 0 ? '<span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#60a5fa"></i>Preço Médio</span>' : ''}
         </div>
         <div class="chart-container" id="price-chart-box"></div>
       </div>
 
       <div class="card">
-        <div class="section-head chart-head">
-          <h2 class="chart-title">Historico de Dividendos / Proventos</h2>
-          <span class="section-hint">${dividendHistory.length} pagamentos registrados</span>
+        <div class="section-head chart-head chart-head-with-pills">
+          <div class="chart-head-meta">
+            <h2 class="chart-title">Histórico de Dividendos / Proventos</h2>
+            <span class="section-hint" id="asset-div-hint">${dividendHistory.length} pagamentos registrados</span>
+          </div>
+          <div class="period-pills" id="asset-div-period-pills">
+            ${['1A', '2A', '5A', '10A', 'MAX'].map(p => `<button type="button" class="chip-btn ${(state.assetDivPeriod || '1A') === p ? 'active' : ''}" data-asset-div-period="${p}">${p === 'MAX' ? 'MÁX' : p}</button>`).join('')}
+          </div>
         </div>
         <div class="chart-legend">
           <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#2dd4a0"></i>Provento por cota (${currencySym})</span>
@@ -3045,13 +3714,80 @@ function renderAssetDetailContent(a) {
   drawPriceChart('price-chart-box', priceHistory, {
     tetoBarsi: priceCeilingForChart,
     avgPrice: avgPriceForChart,
-    moeda: assetMoeda
+    moeda: assetMoeda,
+    period: state.assetPricePeriod || '1A'
   });
   drawDividendChart('div-chart-box', dividendHistory, {
     currentPrice: Number(a.currentPrice || 0),
     dy12mPct: a.dividendYield12mPct,
-    moeda: assetMoeda
+    moeda: assetMoeda,
+    period: state.assetDivPeriod || '1A'
   });
+}
+
+async function reloadAssetPeriodChart(kind, period) {
+  const current = state.assetDetail;
+  if (!current || !current.ticker) return;
+  const targetBoxId = kind === 'price' ? 'price-chart-box' : 'div-chart-box';
+  const box = document.getElementById(targetBoxId);
+  if (box) box.innerHTML = '<div class="chart-empty">Carregando histórico...</div>';
+
+  if (kind === 'price') {
+    state.assetPricePeriod = period;
+    document.querySelectorAll('[data-asset-price-period]').forEach(b => {
+      b.classList.toggle('active', b.dataset.assetPricePeriod === period);
+    });
+  } else {
+    state.assetDivPeriod = period;
+    document.querySelectorAll('[data-asset-div-period]').forEach(b => {
+      b.classList.toggle('active', b.dataset.assetDivPeriod === period);
+    });
+  }
+
+  try {
+    const res = await apiFetch(`/api/ativos/${encodeURIComponent(current.ticker)}?periodo=${encodeURIComponent(period)}`);
+    if (!res.ok) return;
+    const body = await res.json();
+    const ev = body.evaluation || {};
+    const valuation = body.valuation || {};
+    const tipoKey = body.tipoAtivo || body.assetType || '';
+    const assetMoeda = resolveAssetCurrency(body, tipoKey);
+    const isGlobal = assetMoeda === 'USD' || normalizeAssetClassKey(tipoKey, assetMoeda) === 'GLOBAL';
+    const tetoBarsi = valuation.tetoBarsi != null
+      ? Number(valuation.tetoBarsi)
+      : (ev.tetoBarsi6 != null ? Number(ev.tetoBarsi6) : Number(ev.bazin6Ceiling || 0));
+    const priceCeilingForChart = isGlobal
+      ? 0
+      : ((Number.isFinite(tetoBarsi) && tetoBarsi > 0) ? tetoBarsi : Number(ev.applicableCeiling || 0));
+    const avgPriceForChart = body.inPortfolio && Number(body.averagePrice) > 0 ? Number(body.averagePrice) : 0;
+
+    if (kind === 'price') {
+      const priceHistory = body.priceHistory || body.historicoPrecos || [];
+      drawPriceChart('price-chart-box', priceHistory, {
+        tetoBarsi: priceCeilingForChart,
+        avgPrice: avgPriceForChart,
+        moeda: assetMoeda,
+        period
+      });
+    } else {
+      const dividendHistory = body.dividendHistory || body.historicoDividendos || [];
+      const hintEl = document.getElementById('asset-div-hint');
+      if (hintEl) {
+        const isLong = ['5A', '10A', 'MAX'].includes(period);
+        hintEl.textContent = isLong
+          ? `${dividendHistory.length} pagamentos no período (agrupados por ano)`
+          : `${dividendHistory.length} pagamentos registrados`;
+      }
+      drawDividendChart('div-chart-box', dividendHistory, {
+        currentPrice: Number(body.currentPrice || 0),
+        dy12mPct: body.dividendYield12mPct,
+        moeda: assetMoeda,
+        period
+      });
+    }
+  } catch (_) {
+    if (box) box.innerHTML = '<div class="chart-empty">Não foi possível carregar o período selecionado.</div>';
+  }
 }
 
 const PT_MONTHS = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
@@ -3110,7 +3846,7 @@ function parseChartDate(raw) {
 
 function formatParsedDate(dt, hasDay) {
   if (!(dt instanceof Date) || Number.isNaN(dt.getTime())) {
-    return { ts: NaN, short: '-', full: '-' };
+    return { ts: NaN, short: '-', full: '-', year: '', monthKey: '' };
   }
   const dd = String(dt.getDate()).padStart(2, '0');
   const mm = String(dt.getMonth() + 1).padStart(2, '0');
@@ -3120,8 +3856,48 @@ function formatParsedDate(dt, hasDay) {
   return {
     ts: dt.getTime(),
     short: `${mon}/${yy}`,
-    full: hasDay ? `${dd}/${mm}/${yyyy}` : `${mm}/${yyyy}`
+    full: hasDay ? `${dd}/${mm}/${yyyy}` : `${mm}/${yyyy}`,
+    year: String(yyyy),
+    monthKey: `${yyyy}-${mm}`
   };
+}
+
+function buildUniqueXAxisTicks(coords, period, maxTicks = 5) {
+  if (!coords || !coords.length) return [];
+  if (coords.length === 1) {
+    return [{ x: coords[0].x, label: coords[0].dateShort || coords[0].year || '-' }];
+  }
+
+  const years = coords.map(c => c.year).filter(Boolean);
+  const uniqueYears = [...new Set(years)];
+  const useYears = ['5A', '10A', 'MAX'].includes(String(period || '').toUpperCase()) || uniqueYears.length >= 4;
+
+  const labelOf = (c) => (useYears && c.year ? c.year : (c.dateShort || '-'));
+  const desired = Math.min(maxTicks, coords.length);
+  const candidateIdx = [];
+  for (let k = 0; k < desired; k++) {
+    candidateIdx.push(Math.round((k * (coords.length - 1)) / Math.max(1, desired - 1)));
+  }
+
+  const ticks = [];
+  const seenLabels = new Set();
+  const minDistPx = 44;
+
+  for (const idx of candidateIdx) {
+    const c = coords[idx];
+    if (!c) continue;
+    const lbl = labelOf(c);
+    if (seenLabels.has(lbl)) continue;
+    if (ticks.length && Math.abs(c.x - ticks[ticks.length - 1].x) < minDistPx) continue;
+    seenLabels.add(lbl);
+    ticks.push({ x: c.x, label: lbl });
+  }
+
+  // Garante pelo menos o primeiro ponto se a deduplicacao filtrar demais
+  if (!ticks.length) {
+    ticks.push({ x: coords[0].x, label: labelOf(coords[0]) });
+  }
+  return ticks;
 }
 
 function drawPriceChart(containerId, rawPoints, opts = {}) {
@@ -3191,6 +3967,7 @@ function drawPriceChart(containerId, rawPoints, opts = {}) {
       val: p.val,
       dateShort: p.dt.short,
       dateFull: p.dt.full,
+      year: p.dt.year,
       varStartPct,
       varPrevPct
     };
@@ -3209,21 +3986,12 @@ function drawPriceChart(containerId, rawPoints, opts = {}) {
     `;
   }
 
-  // Eixo X (ate 5 datas legiveis) + grade vertical discreta
-  const xStep = Math.max(1, Math.floor((coords.length - 1) / 4));
-  const xIndices = new Set([0, coords.length - 1]);
-  for (let i = xStep; i < coords.length - 1; i += xStep) {
-    if (coords.length - 1 - i >= Math.max(1, Math.floor(xStep / 2))) {
-      xIndices.add(i);
-    }
-  }
-  const xLabelsHtml = [...xIndices].sort((a, b) => a - b).map(i => {
-    const c = coords[i];
-    return `
-      <line x1="${c.x.toFixed(1)}" y1="${padT}" x2="${c.x.toFixed(1)}" y2="${h - padB}" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>
-      <text x="${c.x.toFixed(1)}" y="${h - 12}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(c.dateShort)}</text>
-    `;
-  }).join('');
+  // Eixo X com ticks unicos (mmm/aa ate 2A; anos YYYY em 5A/10A/MAX)
+  const xTicks = buildUniqueXAxisTicks(coords, typeof opts === 'object' ? opts.period : null, 6);
+  const xLabelsHtml = xTicks.map(tk => `
+    <line x1="${tk.x.toFixed(1)}" y1="${padT}" x2="${tk.x.toFixed(1)}" y2="${h - padB}" stroke="rgba(255,255,255,0.04)" stroke-width="1"/>
+    <text x="${tk.x.toFixed(1)}" y="${h - 12}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(tk.label)}</text>
+  `).join('');
 
   // Linhas tracejadas de Preco Teto (tetoBarsi) e Preco Medio
   const tetoY = showTeto ? yOf(tetoBarsi) : null;
@@ -3301,22 +4069,26 @@ function drawPriceChart(containerId, rawPoints, opts = {}) {
 
 function drawDividendChart(containerId, rawDivs, opts = {}) {
   const box = document.getElementById(containerId);
+  if (!box) return;
   const currentPrice = parseChartNumber(opts.currentPrice);
   const dy12mPct = parseChartNumber(opts.dy12mPct);
   const chartMoeda = opts.moeda || 'BRL';
+  const period = String(opts.period || '1A').toUpperCase();
+  const groupByMonth = Boolean(opts.groupByMonth);
+  const unitLabel = opts.unitLabel || 'Provento';
   const curSym = String(chartMoeda).toUpperCase() === 'USD' ? 'US$' : 'R$';
   const fmtCur = (v) => fmtMoney(v, chartMoeda);
 
-  const normalized = (Array.isArray(rawDivs) ? rawDivs : [])
+  let normalized = (Array.isArray(rawDivs) ? rawDivs : [])
     .map((d, idx) => {
       const val = parseChartNumber(d?.amount ?? d?.value ?? d?.valor ?? d?.dividend ?? d?.provento);
       const dt = parseChartDate(d?.date ?? d?.data ?? d?.paymentDate ?? d?.exDate ?? d?.label);
-      return { idx, val, dt };
+      return { idx, val, dt, count: 1 };
     })
     .filter(d => Number.isFinite(d.val) && d.val >= 0);
 
   if (!normalized.length) {
-    box.innerHTML = '<div class="chart-empty">Nenhum provento registrado nos ultimos 12 meses.</div>';
+    box.innerHTML = '<div class="chart-empty">Nenhum provento registrado neste período.</div>';
     return;
   }
 
@@ -3325,15 +4097,40 @@ function drawDividendChart(containerId, rawDivs, opts = {}) {
     normalized.sort((a, b) => a.dt.ts - b.dt.ts);
   }
 
-  const w = 560, h = 250, padL = 58, padR = 16, padT = 30, padB = 36;
+  const totalPaymentsRaw = normalized.length;
+  const aggregateYearly = ['5A', '10A', 'MAX'].includes(period) || normalized.length > 26;
+
+  if (aggregateYearly) {
+    const byYear = new Map();
+    normalized.forEach(d => {
+      const yr = d.dt.year || d.dt.short || '—';
+      const entry = byYear.get(yr) || { val: 0, count: 0, dt: { ts: d.dt.ts, short: yr, full: `Ano ${yr}`, year: yr } };
+      entry.val += d.val;
+      entry.count += 1;
+      byYear.set(yr, entry);
+    });
+    normalized = [...byYear.values()];
+  } else if (groupByMonth && normalized.length > 1) {
+    const byMonth = new Map();
+    normalized.forEach(d => {
+      const mk = d.dt.monthKey || d.dt.short;
+      const entry = byMonth.get(mk) || { val: 0, count: 0, dt: { ts: d.dt.ts, short: d.dt.short, full: d.dt.short, year: d.dt.year } };
+      entry.val += d.val;
+      entry.count += 1;
+      byMonth.set(mk, entry);
+    });
+    normalized = [...byMonth.values()];
+  }
+
+  const w = 560, h = 256, padL = 62, padR = 16, padT = 40, padB = 36;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
   const maxValRaw = Math.max(...normalized.map(d => d.val));
-  const maxV = (maxValRaw > 0 ? maxValRaw * 1.22 : 1);
-  const total12m = normalized.reduce((acc, d) => acc + d.val, 0);
+  const maxV = (maxValRaw > 0 ? maxValRaw * 1.28 : 1);
+  const totalPeriod = normalized.reduce((acc, d) => acc + d.val, 0);
 
   const slot = plotW / normalized.length;
-  const barW = Math.min(36, Math.max(12, slot * 0.58));
+  const barW = Math.min(40, Math.max(12, slot * 0.56));
 
   let runningSum = 0;
   const bars = normalized.map((d, i) => {
@@ -3350,10 +4147,11 @@ function drawDividendChart(containerId, rawDivs, opts = {}) {
     return {
       x, y, barW, bh,
       val: d.val,
+      count: d.count || 1,
       dateShort: d.dt.short,
       dateFull: d.dt.full,
       runningSum,
-      total12m,
+      totalPeriod,
       eventDyPct,
       cumDyPct
     };
@@ -3372,21 +4170,22 @@ function drawDividendChart(containerId, rawDivs, opts = {}) {
     `;
   }
 
-  // Barras + valor na moeda do ativo diretamente acima de cada barra
+  // Barras + valor acima de cada barra com margem superior garantida
   const compactBarVal = bars.length > 9;
   const rectsAndLabels = bars.map((b, i) => {
     const cx = b.x + b.barW / 2;
     const valText = compactBarVal
       ? `${curSym}${b.val.toFixed(2).replace('.', ',')}`
       : `${curSym} ${b.val.toFixed(2).replace('.', ',')}`;
+    const labelY = Math.max(16, b.y - 7);
     return `
       <rect x="${b.x.toFixed(1)}" y="${b.y.toFixed(1)}" width="${b.barW.toFixed(1)}" height="${b.bh.toFixed(1)}" rx="4" fill="#2dd4a0" opacity="0.88" style="cursor:pointer" data-idx="${i}"/>
-      <text x="${cx.toFixed(1)}" y="${Math.max(12, b.y - 5).toFixed(1)}" fill="#d7f7ec" font-size="${compactBarVal ? '8.5' : '9.5'}" font-weight="650" text-anchor="middle">${valText}</text>
+      <text x="${cx.toFixed(1)}" y="${labelY.toFixed(1)}" fill="#d7f7ec" font-size="${compactBarVal ? '8.5' : '9.5'}" font-weight="650" text-anchor="middle">${valText}</text>
     `;
   }).join('');
 
-  // Eixo X com datas legiveis
-  const labelEvery = bars.length > 8 ? 2 : 1;
+  // Eixo X com labels legiveis e sem sobreposicao
+  const labelEvery = bars.length > 10 ? 2 : 1;
   const xLabelsHtml = bars.map((b, i) => {
     if (i !== 0 && i !== bars.length - 1 && i % labelEvery !== 0) return '';
     return `<text x="${(b.x + b.barW / 2).toFixed(1)}" y="${h - 12}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(b.dateShort)}</text>`;
@@ -3405,12 +4204,14 @@ function drawDividendChart(containerId, rawDivs, opts = {}) {
 
   attachChartTooltip(box, `${containerId}-tip`, bars, (b) => {
     const dyLine = b.eventDyPct != null
-      ? `DY evento: ${pct(b.eventDyPct)} · Acum.: ${pct(b.cumDyPct)}`
+      ? `DY no período: ${pct(b.eventDyPct)} · Acum.: ${pct(b.cumDyPct)}`
       : (Number.isFinite(dy12mPct) ? `DY 12m: ${pct(dy12mPct)}` : '');
+    const countLine = b.count > 1 ? ` (${b.count} pagamentos)` : '';
+    const unitSuffix = unitLabel === 'Provento' ? '/cota' : '';
     return `
-      <div><strong>${escapeHtml(b.dateFull)}</strong></div>
-      <div>Provento: <strong>${curSym} ${b.val.toFixed(4).replace('.', ',')}/cota</strong></div>
-      <div style="color:#2dd4a0">Acumulado: ${fmtCur(b.runningSum)} (12m: ${fmtCur(b.total12m)})</div>
+      <div><strong>${escapeHtml(b.dateFull)}</strong>${countLine}</div>
+      <div>${escapeHtml(unitLabel)}: <strong>${curSym} ${b.val.toFixed(unitLabel === 'Provento' ? 4 : 2).replace('.', ',')}${unitSuffix}</strong></div>
+      <div style="color:#2dd4a0">Acumulado: ${fmtCur(b.runningSum)} (Total ${period}: ${fmtCur(b.totalPeriod)} · ${totalPaymentsRaw} pgto${totalPaymentsRaw === 1 ? '' : 's'})</div>
       ${dyLine ? `<div style="color:#b0bac5">${dyLine}</div>` : ''}
     `;
   });
@@ -3437,20 +4238,434 @@ function attachChartTooltip(box, tipId, items, formatter) {
    8. Parecer Executivo, Extracao de PDF e Ze IA
    ========================================================================== */
 
+let lastExecutiveSummaryPlainText = '';
+
+function closeExecutiveReportModal() {
+  const panel = document.getElementById('ai-explain-box');
+  if (panel) panel.classList.add('hidden');
+  document.body.classList.remove('exec-modal-open');
+}
+
 async function generatePortfolioExplain() {
   const panel = document.getElementById('ai-explain-box');
   const bodyEl = document.getElementById('ai-explain-body');
   const metaEl = document.getElementById('ai-explain-meta');
+  if (!panel || !bodyEl) return;
 
   panel.classList.remove('hidden');
-  bodyEl.textContent = 'Gerando parecer executivo da sua carteira...';
-  metaEl.textContent = '';
+  document.body.classList.add('exec-modal-open');
+  metaEl.textContent = 'Consolidando dossiê patrimonial...';
+  bodyEl.innerHTML = `
+    <div class="exec-loading-state">
+      <div class="exec-spinner"></div>
+      <p>Compilando posição consolidada, metas, alertas de risco, proventos, situação fiscal e parecer analítico da Tese CandInvest...</p>
+    </div>
+  `;
 
-  const res = await apiFetch('/api/portfolio/ai-explain', { method: 'POST' });
-  const data = await res.json();
+  const cur = state.displayCurrency || 'BRL';
+  const nowDate = new Date();
+  const mesAtual = `${nowDate.getFullYear()}-${String(nowDate.getMonth() + 1).padStart(2, '0')}`;
 
-  metaEl.textContent = `Motor: ${data.engineMode}${data.cached ? ' · Cache SQLite' : ''}`;
-  bodyEl.innerHTML = formatSimpleMarkdown(data.report);
+  const [explainRes, resumoRes, metasRes, irRes, provRes] = await Promise.all([
+    apiFetch('/api/portfolio/ai-explain', { method: 'POST' }).then(r => r.ok ? r.json() : null).catch(() => null),
+    state.portfolioData && String(state.portfolioData.moeda || 'BRL').toUpperCase() === cur
+      ? Promise.resolve(state.portfolioData)
+      : apiFetch(`/api/carteira/resumo?moeda=${encodeURIComponent(cur)}`).then(r => r.ok ? r.json() : null).catch(() => state.portfolioData),
+    apiFetch('/api/carteira/metas').then(r => r.ok ? r.json() : null).catch(() => state.metasData),
+    apiFetch(`/api/carteira/imposto-renda?mes=${encodeURIComponent(mesAtual)}`).then(r => r.ok ? r.json() : null).catch(() => state.irData),
+    apiFetch(`/api/carteira/proventos-agenda?moeda=${encodeURIComponent(cur)}&periodo=1A`).then(r => r.ok ? r.json() : null).catch(() => state.proventosData)
+  ]);
+
+  const d = resumoRes || state.portfolioData || {};
+  const assets = Array.isArray(d.assets) ? d.assets : [];
+  const fmtCur = (v) => fmtMoney(v, cur);
+  const fxRate = Number(d.fxRateUsdBrl || state.fxRateUsdBrl || 5.75);
+  const selicPct = Number(d.selicNominalPct ?? 13.75);
+  const ntnbPct = Number(d.ntnbRealRatePct ?? 7.39);
+  const usT10yPct = 4.30;
+
+  const totalPat = Number(d.totalCurrentValue || 0);
+  const totalCost = Number(d.totalInvested || 0);
+  const totalPnl = Number(d.totalProfitLoss || 0);
+  const totalPnlPct = Number(d.totalProfitLossPct || 0);
+  const estAnnual = provRes?.totalRecebido12m != null ? Number(provRes.totalRecebido12m) : Number(d.estimatedAnnualIncome || 0);
+  const estMonthly = provRes?.mediaMensal12m != null ? Number(provRes.mediaMensal12m) : Number(d.estimatedMonthlyIncome || (estAnnual / 12));
+  const yocPct = provRes?.yieldOnCost12mPct != null
+    ? Number(provRes.yieldOnCost12mPct)
+    : (totalCost > 0 ? (estAnnual / totalCost) * 100 : Number(d.portfolioDividendYieldPct || 0));
+  const hhiVal = Number(d.hhiConcentration || 0);
+  const effAssets = Number(d.effectiveAssetCount || 0);
+
+  // Exposicao internacional
+  let extVal = 0;
+  const verdictCounts = { COMPRAR: 0, AGUARDAR: 0, CARO: 0, EVITAR: 0, INCONCLUSIVO: 0 };
+  const classActualMap = {};
+  assets.forEach(a => {
+    const cls = normalizeAssetClassKey(a.tipoAtivo || a.assetType, a.moeda);
+    const val = Number(a.currentValue || 0);
+    classActualMap[cls] = (classActualMap[cls] || 0) + val;
+    if (cls === 'GLOBAL' || cls === 'BDR' || String(a.moeda || '').toUpperCase() === 'USD') {
+      extVal += val;
+    }
+    const v = String(a.evaluation?.verdict || a.verdict || 'AGUARDAR').toUpperCase();
+    if (verdictCounts[v] != null) verdictCounts[v]++;
+  });
+  const extPct = totalPat > 0 ? (extVal / totalPat) * 100 : 0;
+
+  // Alocacao Atual vs Meta
+  const metasList = Array.isArray(metasRes?.metas) ? metasRes.metas : [];
+  const allocRows = (metasList.length ? metasList : METAS_CLASS_ORDER.map(c => ({
+    classe: c,
+    percentualAtual: totalPat > 0 ? ((classActualMap[c] || 0) / totalPat) * 100 : 0,
+    percentualAlvo: 0
+  }))).filter(m => Number(m.percentualAtual || 0) > 0.01 || Number(m.percentualAlvo || 0) > 0.01);
+
+  const alerts = Array.isArray(d.concentrationAlerts) ? d.concentrationAlerts : [];
+  const investorName = state.user?.name || state.user?.email || 'Investidor CandInvest';
+  const issuedAt = nowDate.toLocaleString('pt-BR', {
+    day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit'
+  });
+
+  // Sintese estruturada em 3 pilares: Pontos Fortes, Pontos de Atencao e Recomendacoes de Proximo Aporte
+  const comprarAssets = assets.filter(a => String(a.evaluation?.verdict || '').toUpperCase() === 'COMPRAR');
+  const caroEvitarAssets = assets.filter(a => ['CARO', 'EVITAR'].includes(String(a.evaluation?.verdict || '').toUpperCase()));
+  const strongPoints = [];
+  if (comprarAssets.length > 0) {
+    strongPoints.push(`${comprarAssets.length} ativo(s) da carteira estão com selo COMPRAR pela Regra Dual (${comprarAssets.slice(0, 4).map(a => a.ticker).join(', ')}).`);
+  }
+  if (yocPct >= 6) {
+    strongPoints.push(`Yield on Cost projetado de ${pct(yocPct)}, superando o piso histórico de 6% da estratégia Bazin.`);
+  } else if (estAnnual > 0) {
+    strongPoints.push(`Renda passiva recorrente estimada em ${fmtCur(estMonthly)}/mês (${fmtCur(estAnnual)}/ano).`);
+  }
+  if (effAssets >= 5) {
+    strongPoints.push(`Boa diversificação efetiva (${effAssets.toFixed(1).replace('.', ',')} ativos equivalentes · HHI ${hhiVal.toFixed(4).replace('.', ',')}).`);
+  }
+  if (extPct >= 5) {
+    strongPoints.push(`Proteção cambial ativa com ${pct(extPct)} do patrimônio exposto ao exterior.`);
+  }
+  if (!strongPoints.length) {
+    strongPoints.push('Carteira consolidada com acompanhamento em tempo real e controle de preço médio RFB.');
+  }
+
+  const attentionPoints = [];
+  if (alerts.length) {
+    alerts.forEach(al => attentionPoints.push(al));
+  }
+  if (caroEvitarAssets.length) {
+    attentionPoints.push(`${caroEvitarAssets.length} ativo(s) classificados como CARO/EVITAR (${caroEvitarAssets.map(a => a.ticker).join(', ')}): pausar novos aportes nesses papéis.`);
+  }
+  const underweight = allocRows
+    .map(m => ({ classe: m.classe, diff: Number(m.percentualAlvo || 0) - Number(m.percentualAtual || 0) }))
+    .filter(m => m.diff >= 3)
+    .sort((a, b) => b.diff - a.diff);
+  if (underweight.length) {
+    attentionPoints.push(`Classes abaixo da meta: ${underweight.slice(0, 3).map(u => `${formatTipoAtivoLabel(u.classe)} (-${u.diff.toFixed(1).replace('.', ',')} p.p.)`).join(', ')}.`);
+  }
+  if (extPct < 5 && totalPat > 0) {
+    attentionPoints.push(`Exposição internacional baixa (${pct(extPct)}): considere diversificação gradual em ativos USD/Globais.`);
+  }
+  if (!attentionPoints.length) {
+    attentionPoints.push('Nenhum desvio crítico de concentração ou risco de solvência detectado na data de emissão.');
+  }
+
+  const recs = [];
+  const suggestedFromPortfolio = assets
+    .filter(a => Number(a.suggestedContribution || 0) > 0)
+    .sort((a, b) => Number(b.suggestedContribution || 0) - Number(a.suggestedContribution || 0));
+  if (suggestedFromPortfolio.length) {
+    suggestedFromPortfolio.slice(0, 4).forEach(a => {
+      recs.push(`Direcionar ${fmtCur(a.suggestedContribution)} para ${a.ticker} (${formatTipoAtivoLabel(a.tipoAtivo || a.assetType)} · Nota ${a.evaluation?.candivestScore ?? '—'}/100).`);
+    });
+  } else if (underweight.length) {
+    recs.push(`Priorizar o próximo aporte nas classes subalocadas: ${underweight.slice(0, 2).map(u => formatTipoAtivoLabel(u.classe)).join(' e ')}, selecionando apenas ativos com selo COMPRAR.`);
+  } else {
+    recs.push('Manter disciplina de aportes mensais exclusivamente em ativos com selo COMPRAR, sem girar a carteira.');
+  }
+
+  // Situacao Fiscal (Isentometro)
+  const vendasMes = Number(irRes?.vendasMesAcoesBrl ?? 0);
+  const limiteIsencao = Number(irRes?.limiteIsencaoBrl ?? 20000);
+  const percIsencao = Math.min(100, Number(irRes?.percentualUsado ?? (limiteIsencao > 0 ? (vendasMes / limiteIsencao) * 100 : 0)));
+  const saldoIsencao = Number(irRes?.saldoRestanteIsencao ?? Math.max(0, limiteIsencao - vendasMes));
+  const statusIsencao = String(irRes?.statusIsencao || 'ISENTO').toUpperCase();
+  const statusIsencaoLabel = statusIsencao === 'TRIBUTAVEL'
+    ? 'Tributável (> R$ 20k)'
+    : (statusIsencao === 'ATENCAO_PROXIMO_LIMITE' ? 'Atenção: próx. limite' : 'Isento (≤ R$ 20k)');
+
+  // Proximos proventos
+  const proximosProv = Array.isArray(provRes?.proximosProventos) ? provRes.proximosProventos.slice(0, 5) : [];
+
+  const engineLabel = explainRes?.engineMode
+    ? `${explainRes.engineMode}${explainRes.cached ? ' · Cache SQLite' : ''}`
+    : 'Motor Determinístico (ThesisEngine)';
+  metaEl.textContent = `Motor: ${engineLabel} · Emitido em ${issuedAt}`;
+
+  const sortedAssets = [...assets].sort((a, b) => Number(b.currentValue || 0) - Number(a.currentValue || 0));
+  const pnlSign = totalPnl >= 0 ? '+' : '';
+
+  bodyEl.innerHTML = `
+    <!-- CABECALHO INSTITUCIONAL -->
+    <header class="exec-header">
+      <div class="exec-brand-row">
+        <div>
+          <div class="exec-brand-mark">CandInvest <span class="exec-brand-wealth">WEALTH</span></div>
+          <h2 id="exec-report-title" class="exec-doc-title">Dossiê Patrimonial &amp; Parecer Executivo</h2>
+        </div>
+        <div class="exec-meta-grid tabular">
+          <div><span>Investidor</span><strong>${escapeHtml(investorName)}</strong></div>
+          <div><span>Emissão</span><strong>${escapeHtml(issuedAt)}</strong></div>
+          <div><span>Moeda Base</span><strong>${escapeHtml(cur)}</strong></div>
+        </div>
+      </div>
+      <div class="exec-macro-strip tabular">
+        <span><strong>Selic:</strong> ${pct(selicPct)} a.a.</span>
+        <span><strong>NTN-B Real:</strong> IPCA + ${pct(ntnbPct)}</span>
+        <span><strong>USD/BRL:</strong> R$ ${fxRate.toFixed(2).replace('.', ',')}</span>
+        <span><strong>US Treasury 10Y:</strong> ${pct(usT10yPct)}</span>
+      </div>
+    </header>
+
+    <!-- BLOCO 1: SUMARIO EXECUTIVO (KPIs) -->
+    <section class="exec-block">
+      <h3 class="exec-block-title"><span class="exec-block-num">01</span> Sumário Executivo</h3>
+      <div class="exec-kpi-grid tabular">
+        <div class="exec-kpi">
+          <span>Patrimônio Consolidado</span>
+          <strong>${fmtCur(totalPat)}</strong>
+          <small>${assets.length} ativos em custódia</small>
+        </div>
+        <div class="exec-kpi">
+          <span>Custo Investido (RFB)</span>
+          <strong>${fmtCur(totalCost)}</strong>
+          <small>Base de preço médio fiscal</small>
+        </div>
+        <div class="exec-kpi">
+          <span>Resultado Acumulado</span>
+          <strong class="${totalPnl >= 0 ? 'pos' : 'neg'}">${pnlSign}${fmtCur(totalPnl)}</strong>
+          <small class="${totalPnlPct >= 0 ? 'pos' : 'neg'}">${pnlSign}${pct(totalPnlPct)} sobre o custo</small>
+        </div>
+        <div class="exec-kpi">
+          <span>Renda Passiva Projetada</span>
+          <strong class="pos">${fmtCur(estMonthly)}/mês</strong>
+          <small>${fmtCur(estAnnual)}/ano · YoC ${pct(yocPct)}</small>
+        </div>
+        <div class="exec-kpi">
+          <span>Diversificação (HHI)</span>
+          <strong>${effAssets.toFixed(1).replace('.', ',')} efetivos</strong>
+          <small>Índice HHI: ${hhiVal.toFixed(4).replace('.', ',')}</small>
+        </div>
+        <div class="exec-kpi">
+          <span>Exposição Internacional</span>
+          <strong>${pct(extPct)}</strong>
+          <small>${fmtCur(extVal)} em Global / BDRs</small>
+        </div>
+      </div>
+    </section>
+
+    <!-- BLOCO 2: DIAGNOSTICO DE ALOCACAO, RISCO & VEREDITOS -->
+    <section class="exec-block">
+      <h3 class="exec-block-title"><span class="exec-block-num">02</span> Diagnóstico de Alocação, Risco &amp; Vereditos</h3>
+      <div class="exec-two-col">
+        <div class="exec-subcard">
+          <h4>Alocação Atual vs. Meta por Classe</h4>
+          ${allocRows.length ? `
+            <table class="exec-table exec-table-compact tabular">
+              <thead>
+                <tr>
+                  <th>Classe</th>
+                  <th class="num">Atual</th>
+                  <th class="num">Meta</th>
+                  <th class="num">Desvio</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${allocRows.map(m => {
+                  const atual = Number(m.percentualAtual || 0);
+                  const alvo = Number(m.percentualAlvo || 0);
+                  const diff = atual - alvo;
+                  const diffCls = Math.abs(diff) < 1 ? '' : (diff > 0 ? 'warn' : 'pos');
+                  return `
+                    <tr>
+                      <td>${escapeHtml(formatTipoAtivoLabel(m.classe))}</td>
+                      <td class="num"><strong>${pct(atual)}</strong></td>
+                      <td class="num">${pct(alvo)}</td>
+                      <td class="num ${diffCls}">${diff >= 0 ? '+' : ''}${diff.toFixed(1).replace('.', ',')} p.p.</td>
+                    </tr>
+                  `;
+                }).join('')}
+              </tbody>
+            </table>
+          ` : '<p class="exec-muted">Nenhuma classe alocada ainda.</p>'}
+        </div>
+
+        <div class="exec-subcard">
+          <h4>Vereditos da Tese &amp; Alertas de Risco</h4>
+          <div class="exec-verdicts-row tabular">
+            <div class="exec-verdict-pill COMPRAR"><span>COMPRAR</span><strong>${verdictCounts.COMPRAR}</strong></div>
+            <div class="exec-verdict-pill AGUARDAR"><span>AGUARDAR</span><strong>${verdictCounts.AGUARDAR}</strong></div>
+            <div class="exec-verdict-pill CARO"><span>CARO</span><strong>${verdictCounts.CARO}</strong></div>
+            <div class="exec-verdict-pill EVITAR"><span>EVITAR</span><strong>${verdictCounts.EVITAR}</strong></div>
+          </div>
+          ${alerts.length ? `
+            <div class="exec-risk-box exec-risk-alert">
+              <strong>Alertas de Concentração / Risco</strong>
+              <ul>${alerts.map(a => `<li>${escapeHtml(a)}</li>`).join('')}</ul>
+            </div>
+          ` : `
+            <div class="exec-risk-box exec-risk-ok">
+              <strong>✓ Carteira Equilibrada</strong>
+              <p>Nenhum ativo excede o teto individual ou setorial configurado na Tese CandInvest.</p>
+            </div>
+          `}
+        </div>
+      </div>
+    </section>
+
+    <!-- BLOCO 3: PARECER ANALITICO DA TESE -->
+    <section class="exec-block">
+      <h3 class="exec-block-title"><span class="exec-block-num">03</span> Parecer Analítico da Tese</h3>
+      <div class="exec-three-col">
+        <div class="exec-pillar-card strong">
+          <h4>Pontos Fortes</h4>
+          <ul>${strongPoints.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>
+        </div>
+        <div class="exec-pillar-card attention">
+          <h4>Pontos de Atenção</h4>
+          <ul>${attentionPoints.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>
+        </div>
+        <div class="exec-pillar-card action">
+          <h4>Recomendações de Próximo Aporte</h4>
+          <ul>${recs.map(p => `<li>${escapeHtml(p)}</li>`).join('')}</ul>
+        </div>
+      </div>
+      ${explainRes?.report ? `
+        <div class="exec-thesis-narrative">
+          <div class="exec-narrative-head">Síntese Analítica — ${escapeHtml(engineLabel)}</div>
+          <div class="exec-narrative-body">${formatSimpleMarkdown(explainRes.report)}</div>
+        </div>
+      ` : ''}
+    </section>
+
+    <!-- BLOCO 4: POSICAO CONSOLIDADA DA CARTEIRA -->
+    <section class="exec-block">
+      <h3 class="exec-block-title"><span class="exec-block-num">04</span> Posição Consolidada da Carteira</h3>
+      <div class="exec-table-wrap">
+        <table class="exec-table tabular">
+          <thead>
+            <tr>
+              <th>Ativo</th>
+              <th>Classe</th>
+              <th>Moeda</th>
+              <th class="num">Qtd</th>
+              <th class="num">Preço Médio</th>
+              <th class="num">Cotação Atual</th>
+              <th class="num">Valor Total</th>
+              <th class="num">Resultado (%)</th>
+              <th class="num">Peso (%)</th>
+              <th>Veredito / Nota</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${sortedAssets.length ? sortedAssets.map(a => {
+              const assetMoeda = String(a.moeda || 'BRL').toUpperCase();
+              const pnlPct = Number(a.profitLossPct || 0);
+              const verdict = String(a.evaluation?.verdict || 'AGUARDAR').toUpperCase();
+              const score = a.evaluation?.candivestScore ?? '—';
+              return `
+                <tr>
+                  <td><strong>${escapeHtml(a.ticker)}</strong><div class="exec-cell-sub">${escapeHtml(a.name || '')}</div></td>
+                  <td>${escapeHtml(formatTipoAtivoLabel(a.tipoAtivo || a.assetType))}</td>
+                  <td>${escapeHtml(assetMoeda)}</td>
+                  <td class="num">${Number(a.quantity || 0).toLocaleString('pt-BR', { maximumFractionDigits: 4 })}</td>
+                  <td class="num">${fmtMoney(a.averagePrice, assetMoeda)}</td>
+                  <td class="num">${fmtMoney(a.currentPrice, assetMoeda)}</td>
+                  <td class="num"><strong>${fmtCur(a.currentValue)}</strong></td>
+                  <td class="num ${pnlPct >= 0 ? 'pos' : 'neg'}">${pnlPct >= 0 ? '+' : ''}${pct(pnlPct)}</td>
+                  <td class="num">${pct(a.currentWeightPct)}</td>
+                  <td><span class="badge ${verdict}">${verdict} · ${score}</span></td>
+                </tr>
+              `;
+            }).join('') : '<tr><td colspan="10" style="text-align:center; padding:16px;">Nenhum ativo em custódia.</td></tr>'}
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- BLOCO 5: SITUACAO FISCAL & PROVENTOS -->
+    <section class="exec-block">
+      <h3 class="exec-block-title"><span class="exec-block-num">05</span> Situação Fiscal &amp; Proventos</h3>
+      <div class="exec-two-col">
+        <div class="exec-subcard tabular">
+          <h4>Isentômetro — Mês Atual (${escapeHtml(irRes?.mes || mesAtual)})</h4>
+          <div class="exec-fiscal-row">
+            <span>Vendas em Ações no Mês</span>
+            <strong>${brl(vendasMes)} / ${brl(limiteIsencao)}</strong>
+          </div>
+          <div class="exec-progress-track">
+            <div class="exec-progress-fill ${statusIsencao === 'TRIBUTAVEL' ? 'danger' : ''}" style="width:${percIsencao.toFixed(1)}%"></div>
+          </div>
+          <div class="exec-fiscal-meta">
+            <span>Saldo restante: <strong>${brl(saldoIsencao)}</strong></span>
+            <span class="badge ${statusIsencao === 'ISENTO' ? 'ISENTO' : 'ALERTA'}">${escapeHtml(statusIsencaoLabel)}</span>
+          </div>
+          <p class="exec-muted" style="margin-top:8px;">Imposto estimado no mês (DARF 6015): <strong>${brl(irRes?.impostoTotalEstimadoBrl ?? 0)}</strong>.</p>
+        </div>
+
+        <div class="exec-subcard tabular">
+          <h4>Proventos (12m) &amp; Próximos Pagamentos</h4>
+          <div class="exec-fiscal-row">
+            <span>Total 12 meses</span>
+            <strong class="pos">${fmtCur(estAnnual)} (${fmtCur(estMonthly)}/mês)</strong>
+          </div>
+          ${proximosProv.length ? `
+            <ul class="exec-div-list">
+              ${proximosProv.map(p => `
+                <li>
+                  <span><strong>${escapeHtml(p.ticker)}</strong> · ${escapeHtml(p.dataPagamento || '')}</span>
+                  <strong class="pos">${fmtMoney(p.valorTotal, p.moeda || cur)}</strong>
+                </li>
+              `).join('')}
+            </ul>
+          ` : '<p class="exec-muted" style="margin-top:8px;">Nenhum provento futuro anunciado ou estimado para os próximos meses.</p>'}
+        </div>
+      </div>
+    </section>
+
+    <!-- RODAPE INSTITUCIONAL -->
+    <footer class="exec-footer">
+      <p><strong>CandInvest Wealth</strong> · Relatório estritamente analítico e informativo, elaborado com base nos dados cadastrados pelo investidor, cotações de mercado e parâmetros oficiais da Tese CandInvest vigentes na data de emissão (${escapeHtml(issuedAt)}). Não constitui recomendação personalizada de compra ou venda de valores mobiliários.</p>
+    </footer>
+  `;
+
+  // Texto limpo para o botao "Copiar Resumo"
+  lastExecutiveSummaryPlainText = [
+    `CANDINVEST WEALTH — DOSSIÊ PATRIMONIAL & PARECER EXECUTIVO`,
+    `Investidor: ${investorName} | Emissão: ${issuedAt} | Moeda: ${cur}`,
+    `Macro: Selic ${pct(selicPct)} | NTN-B IPCA+${pct(ntnbPct)} | USD/BRL R$ ${fxRate.toFixed(2).replace('.', ',')} | US10Y ${pct(usT10yPct)}`,
+    ``,
+    `1. SUMÁRIO EXECUTIVO`,
+    `- Patrimônio Consolidado: ${fmtCur(totalPat)} (Custo RFB: ${fmtCur(totalCost)})`,
+    `- Resultado Acumulado: ${pnlSign}${fmtCur(totalPnl)} (${pnlSign}${pct(totalPnlPct)})`,
+    `- Renda Passiva Projetada: ${fmtCur(estMonthly)}/mês (${fmtCur(estAnnual)}/ano · YoC ${pct(yocPct)})`,
+    `- Diversificação: ${effAssets.toFixed(1).replace('.', ',')} ativos efetivos (HHI ${hhiVal.toFixed(4).replace('.', ',')}) | Exterior: ${pct(extPct)}`,
+    ``,
+    `2. VEREDITOS DA CARTEIRA`,
+    `- COMPRAR: ${verdictCounts.COMPRAR} | AGUARDAR: ${verdictCounts.AGUARDAR} | CARO: ${verdictCounts.CARO} | EVITAR: ${verdictCounts.EVITAR}`,
+    `- Alertas: ${alerts.length ? alerts.join(' ; ') : 'Carteira equilibrada (sem alertas).'}`,
+    ``,
+    `3. PONTOS FORTES`,
+    ...strongPoints.map(p => `- ${p}`),
+    ``,
+    `4. PONTOS DE ATENÇÃO`,
+    ...attentionPoints.map(p => `- ${p}`),
+    ``,
+    `5. RECOMENDAÇÕES DE PRÓXIMO APORTE`,
+    ...recs.map(p => `- ${p}`),
+    ``,
+    `6. ISENTÔMETRO (${irRes?.mes || mesAtual})`,
+    `- Vendas Ações: ${brl(vendasMes)} / ${brl(limiteIsencao)} (${statusIsencaoLabel}) | DARF Est.: ${brl(irRes?.impostoTotalEstimadoBrl ?? 0)}`
+  ].join('\n');
 }
 
 async function uploadPdfForReview(file) {
@@ -3831,34 +5046,123 @@ document.addEventListener('click', (e) => {
     hideQaAutocomplete();
   }
 
+  // Pills de periodo nos graficos da Tela de Detalhes do Ativo
+  const assetPricePill = e.target.closest('[data-asset-price-period]');
+  if (assetPricePill) {
+    reloadAssetPeriodChart('price', assetPricePill.dataset.assetPricePeriod);
+    return;
+  }
+
+  const assetDivPill = e.target.closest('[data-asset-div-period]');
+  if (assetDivPill) {
+    reloadAssetPeriodChart('div', assetDivPill.dataset.assetDivPeriod);
+    return;
+  }
+
+  // Pills de periodo em Minha Carteira -> Proventos
+  const provPeriodPill = e.target.closest('[data-proventos-period]');
+  if (provPeriodPill) {
+    const period = provPeriodPill.dataset.proventosPeriod;
+    state.proventosPeriod = period;
+    document.querySelectorAll('[data-proventos-period]').forEach(b => {
+      b.classList.toggle('active', b === provPeriodPill);
+    });
+    loadProventosAgenda();
+    return;
+  }
+
+  // Atalhos rapidos do Card-Atalho "Proximo Aporte" na Visao Geral
+  const ovAportePill = e.target.closest('[data-overview-aporte-cents]');
+  if (ovAportePill) {
+    const cents = Number(ovAportePill.dataset.overviewAporteCents);
+    state.aporteCents = cents;
+    syncOverviewAporteShortcut(true);
+    return;
+  }
+
   // Atalhos rapidos de valor do Simulador de Aporte
   const amountPill = e.target.closest('[data-aporte-cents]');
   if (amountPill) {
     const cents = Number(amountPill.dataset.aporteCents);
     state.aporteCents = cents;
-    setMaskedCents(document.getElementById('aporte-masked-input'), cents);
-    syncAporteShortcutHighlight(cents);
+    syncOverviewAporteShortcut(true);
     loadAporteSugestao();
     return;
   }
 
-  // Chips de Classe de Ativo no Simulador de Aporte (selecao multipla)
+  // Chips de Classe de Ativo no Simulador de Aporte (Global EUA filtra exclusivamente ativos internacionais)
   const aporteTipoChip = e.target.closest('[data-aporte-tipo]');
   if (aporteTipoChip) {
     const tipo = aporteTipoChip.dataset.aporteTipo;
     if (tipo === 'TODOS') {
       state.aporteFilters.tiposAtivo = ['TODOS'];
+      state.aporteFilters.subClasse = 'TODOS';
+    } else if (tipo === 'GLOBAL') {
+      const onlyGlobal = state.aporteFilters.tiposAtivo.length === 1 && state.aporteFilters.tiposAtivo[0] === 'GLOBAL';
+      state.aporteFilters.tiposAtivo = onlyGlobal ? ['TODOS'] : ['GLOBAL'];
+      state.aporteFilters.subClasse = 'TODOS';
     } else {
-      const current = state.aporteFilters.tiposAtivo.filter(t => t !== 'TODOS');
+      const current = state.aporteFilters.tiposAtivo.filter(t => t !== 'TODOS' && t !== 'GLOBAL');
       const idx = current.indexOf(tipo);
       if (idx >= 0) current.splice(idx, 1);
       else current.push(tipo);
       state.aporteFilters.tiposAtivo = current.length ? current : ['TODOS'];
+      state.aporteFilters.subClasse = 'TODOS';
     }
-    document.querySelectorAll('[data-aporte-tipo]').forEach(btn => {
-      btn.classList.toggle('active', state.aporteFilters.tiposAtivo.includes(btn.dataset.aporteTipo));
-    });
+    syncAporteClassAndSubfilters();
     loadAporteSugestao();
+    return;
+  }
+
+  // Sub-filtros de Global (EUA) no Simulador de Aporte
+  const aporteSubChip = e.target.closest('[data-aporte-subclasse]');
+  if (aporteSubChip) {
+    state.aporteFilters.subClasse = aporteSubChip.dataset.aporteSubclasse || 'TODOS';
+    syncAporteClassAndSubfilters();
+    loadAporteSugestao();
+    return;
+  }
+
+  // Seletor de moeda consolidada (BRL / USD) na Visao Geral e Minha Carteira
+  const curBtn = e.target.closest('[data-set-currency]');
+  if (curBtn) {
+    setDisplayCurrency(curBtn.dataset.setCurrency);
+    return;
+  }
+
+  // Abas internas do Drawer Guia
+  const guideTabBtn = e.target.closest('[data-guide-tab]');
+  if (guideTabBtn) {
+    switchGuideTab(guideTabBtn.dataset.guideTab);
+    return;
+  }
+
+  // Chips de Filtro Rapido na aba Global (EUA)
+  const globalQuickChip = e.target.closest('[data-global-quick]');
+  if (globalQuickChip) {
+    state.globalFilters.quick = globalQuickChip.dataset.globalQuick;
+    state.globalFilters.pagina = 1;
+    syncGlobalChipHighlights();
+    loadGlobalOpportunities();
+    return;
+  }
+
+  // Chips de Veredito na aba Global (EUA)
+  const globalVerdictChip = e.target.closest('[data-global-verdict]');
+  if (globalVerdictChip) {
+    const v = globalVerdictChip.dataset.globalVerdict;
+    if (v === 'TODOS') {
+      state.globalFilters.vereditos = ['TODOS'];
+    } else {
+      const current = state.globalFilters.vereditos.filter(x => x !== 'TODOS');
+      const idx = current.indexOf(v);
+      if (idx >= 0) current.splice(idx, 1);
+      else current.push(v);
+      state.globalFilters.vereditos = current.length ? current : ['TODOS'];
+    }
+    state.globalFilters.pagina = 1;
+    syncGlobalChipHighlights();
+    loadGlobalOpportunities();
     return;
   }
 
@@ -3984,14 +5288,67 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     closeAssetsModal();
     closeSellModal();
+    if (state.guideOpen) closeGuideDrawer();
     if (state.zePanelOpen) closeZePanel();
   }
 });
 
-// Inicializacao das mascaras BRL (Simulador de Aporte + Preco Medio + Venda)
+const APORTE_MODO_LABELS = {
+  HIBRIDO: 'Híbrido · Metas + Tese',
+  METAS_USUARIO: 'Metas do Usuário',
+  TESE_AUTO: 'Tese Automática'
+};
+
+function syncAporteClassAndSubfilters() {
+  const activeTipos = state.aporteFilters.tiposAtivo || ['TODOS'];
+  const isGlobalOnly = activeTipos.length === 1 && activeTipos[0] === 'GLOBAL';
+  document.querySelectorAll('[data-aporte-tipo]').forEach(btn => {
+    btn.classList.toggle('active', activeTipos.includes(btn.dataset.aporteTipo));
+  });
+  const subWrap = document.getElementById('aporte-global-subfilters');
+  if (subWrap) {
+    subWrap.classList.toggle('hidden', !isGlobalOnly);
+  }
+  const activeSub = state.aporteFilters.subClasse || 'TODOS';
+  document.querySelectorAll('[data-aporte-subclasse]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.aporteSubclasse === activeSub);
+  });
+}
+
+function syncOverviewAporteShortcut(forceInputs = false) {
+  const cents = state.aporteCents;
+  const simInput = document.getElementById('aporte-masked-input');
+  const ovInput = document.getElementById('overview-aporte-input');
+  if (simInput && (forceInputs || document.activeElement !== simInput)) setMaskedCents(simInput, cents);
+  if (ovInput && (forceInputs || document.activeElement !== ovInput)) setMaskedCents(ovInput, cents);
+  syncAporteShortcutHighlight(cents);
+  document.querySelectorAll('[data-overview-aporte-cents]').forEach(btn => {
+    btn.classList.toggle('active', Number(btn.dataset.overviewAporteCents) === cents);
+  });
+  const modeSummary = document.getElementById('overview-aporte-mode-summary');
+  if (modeSummary) {
+    modeSummary.textContent = APORTE_MODO_LABELS[state.aporteFilters.modoAlocacao] || APORTE_MODO_LABELS.HIBRIDO;
+  }
+}
+
+function goToAporteInteligente(centsOverride) {
+  if (Number.isFinite(centsOverride) && centsOverride >= 0) {
+    state.aporteCents = centsOverride;
+  }
+  syncOverviewAporteShortcut();
+  showHomeView();
+  switchMainTab('portfolio');
+  switchPortfolioSubTab('aporte');
+}
+
+// Inicializacao das mascaras BRL (Simulador de Aporte + Atalho Visao Geral + Preco Medio + Venda)
 bindBrlCurrencyMask(document.getElementById('aporte-masked-input'), state.aporteCents, (cents) => {
   state.aporteCents = cents;
-  syncAporteShortcutHighlight(cents);
+  syncOverviewAporteShortcut();
+});
+bindBrlCurrencyMask(document.getElementById('overview-aporte-input'), state.aporteCents, (cents) => {
+  state.aporteCents = cents;
+  syncOverviewAporteShortcut();
 });
 bindBrlCurrencyMask(document.getElementById('qa-avg-price'), 0);
 bindBrlCurrencyMask(document.getElementById('sell-price'), 0);
@@ -4002,25 +5359,39 @@ document.getElementById('aporte-masked-input').addEventListener('keydown', (e) =
     loadAporteSugestao();
   }
 });
+document.getElementById('overview-aporte-input')?.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    goToAporteInteligente();
+  }
+});
+document.getElementById('btn-overview-goto-aporte')?.addEventListener('click', () => {
+  goToAporteInteligente();
+});
 
 // Controles de filtro do Simulador de Aporte (incluindo modoAlocacao)
 document.getElementById('aporte-modo-alocacao').addEventListener('change', (e) => {
   state.aporteFilters.modoAlocacao = e.target.value;
   const metasModo = document.getElementById('metas-modo-alocacao');
-  if (metasModo) metasModo.value = e.target.value;
+  if (metasModo) {
+    metasModo.value = e.target.value;
+    refreshCustomSelect(metasModo);
+  }
+  syncOverviewAporteShortcut();
   loadAporteSugestao();
 });
 document.getElementById('metas-modo-alocacao').addEventListener('change', (e) => {
   state.aporteFilters.modoAlocacao = e.target.value;
   const simModo = document.getElementById('aporte-modo-alocacao');
-  if (simModo) simModo.value = e.target.value;
+  if (simModo) {
+    simModo.value = e.target.value;
+    refreshCustomSelect(simModo);
+  }
+  syncOverviewAporteShortcut();
   loadAporteSugestao();
 });
 document.getElementById('btn-metas-goto-sim').addEventListener('click', () => {
-  showHomeView();
-  switchMainTab('overview');
-  loadAporteSugestao();
-  document.getElementById('aporte-masked-input')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  goToAporteInteligente();
 });
 document.getElementById('btn-metas-normalize').addEventListener('click', normalizeMetasTo100);
 document.getElementById('btn-metas-save').addEventListener('click', saveMetasCarteira);
@@ -4238,9 +5609,183 @@ document.getElementById('opp-next-page').addEventListener('click', () => {
     loadOpportunitiesNow();
   }
 });
+
+// Filtros da aba Global (EUA) (busca, setor, ordenacao, limite, paginacao)
+const globalSearchInput = document.getElementById('global-search-input');
+const globalSearchClear = document.getElementById('global-search-clear');
+if (globalSearchInput) {
+  globalSearchInput.addEventListener('input', (e) => {
+    const val = e.target.value;
+    state.globalFilters.busca = val;
+    state.globalFilters.pagina = 1;
+    globalSearchClear?.classList.toggle('hidden', !val.trim());
+    if (state.globalSearchDebounce) clearTimeout(state.globalSearchDebounce);
+    state.globalSearchDebounce = setTimeout(loadGlobalOpportunities, 260);
+  });
+  globalSearchInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (state.globalSearchDebounce) clearTimeout(state.globalSearchDebounce);
+      state.globalFilters.pagina = 1;
+      loadGlobalOpportunities();
+    }
+  });
+}
+globalSearchClear?.addEventListener('click', () => {
+  if (globalSearchInput) globalSearchInput.value = '';
+  state.globalFilters.busca = '';
+  state.globalFilters.pagina = 1;
+  globalSearchClear.classList.add('hidden');
+  loadGlobalOpportunities();
+});
+document.getElementById('global-sector-select')?.addEventListener('change', (e) => {
+  state.globalFilters.setor = e.target.value;
+  state.globalFilters.pagina = 1;
+  loadGlobalOpportunities();
+});
+document.getElementById('global-sort-select')?.addEventListener('change', (e) => {
+  state.globalFilters.ordenar = e.target.value;
+  state.globalFilters.pagina = 1;
+  loadGlobalOpportunities();
+});
+document.getElementById('global-limit-select')?.addEventListener('change', (e) => {
+  state.globalFilters.limite = Number(e.target.value);
+  state.globalFilters.pagina = 1;
+  loadGlobalOpportunities();
+});
+document.getElementById('global-prev-page')?.addEventListener('click', () => {
+  if (state.globalFilters.pagina > 1) {
+    state.globalFilters.pagina -= 1;
+    loadGlobalOpportunities();
+  }
+});
+document.getElementById('global-next-page')?.addEventListener('click', () => {
+  const totalPages = Number(state.globalData?.totalPaginas || 1);
+  if (state.globalFilters.pagina < totalPages) {
+    state.globalFilters.pagina += 1;
+    loadGlobalOpportunities();
+  }
+});
+
+/* ==========================================================================
+   Central Educativa (Drawer Guia + Toggle Modo Iniciante + Popover ?)
+   ========================================================================== */
+
+function openGuideDrawer() {
+  state.guideOpen = true;
+  document.getElementById('guide-backdrop')?.classList.remove('hidden');
+  document.getElementById('guide-drawer')?.classList.remove('hidden');
+  document.getElementById('guide-fab')?.setAttribute('aria-expanded', 'true');
+  switchGuideTab(state.guideTab || 'indicadores');
+}
+
+function closeGuideDrawer() {
+  state.guideOpen = false;
+  document.getElementById('guide-backdrop')?.classList.add('hidden');
+  document.getElementById('guide-drawer')?.classList.add('hidden');
+  document.getElementById('guide-fab')?.setAttribute('aria-expanded', 'false');
+}
+
+function switchGuideTab(tabName) {
+  state.guideTab = tabName;
+  document.querySelectorAll('[data-guide-tab]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.guideTab === tabName);
+  });
+  ['indicadores', 'regras', 'fontes'].forEach(id => {
+    document.getElementById(`guide-pane-${id}`)?.classList.toggle('hidden', id !== tabName);
+  });
+}
+
+function applyBeginnerMode(enabled) {
+  const on = Boolean(enabled);
+  state.beginnerMode = on;
+  document.body.classList.toggle('beginner-mode-on', on);
+  const toggleEl = document.getElementById('beginner-mode-toggle');
+  if (toggleEl) toggleEl.checked = on;
+  document.getElementById('guide-fab-bm-dot')?.classList.toggle('hidden', !on);
+  try {
+    localStorage.setItem(STORAGE_BEGINNER_KEY, on ? 'true' : 'false');
+  } catch (_) {}
+  if (!on) hideBeginnerPopover();
+}
+
+let bmPopoverEl = null;
+function showBeginnerPopover(triggerEl) {
+  const key = triggerEl?.dataset?.bmKey;
+  const tip = BEGINNER_TIPS[key];
+  if (!tip) return;
+  if (!bmPopoverEl) {
+    bmPopoverEl = document.createElement('div');
+    bmPopoverEl.className = 'bm-popover hidden';
+    bmPopoverEl.setAttribute('role', 'tooltip');
+    document.body.appendChild(bmPopoverEl);
+  }
+  bmPopoverEl.innerHTML = `<strong>${escapeHtml(tip.title)}</strong>${escapeHtml(tip.text)}`;
+  bmPopoverEl.classList.remove('hidden');
+
+  const rect = triggerEl.getBoundingClientRect();
+  const popW = bmPopoverEl.offsetWidth || 260;
+  const popH = bmPopoverEl.offsetHeight || 84;
+  const left = Math.min(Math.max(10, rect.left - popW / 2 + rect.width / 2), Math.max(10, window.innerWidth - popW - 10));
+  const top = (rect.top - popH - 10 > 8)
+    ? rect.top - popH - 10
+    : Math.min(window.innerHeight - popH - 10, rect.bottom + 8);
+  bmPopoverEl.style.left = `${left}px`;
+  bmPopoverEl.style.top = `${top}px`;
+}
+
+function hideBeginnerPopover() {
+  if (bmPopoverEl) bmPopoverEl.classList.add('hidden');
+}
+
+document.addEventListener('mouseover', (e) => {
+  const btn = e.target.closest('.bm-tip');
+  if (btn && state.beginnerMode) showBeginnerPopover(btn);
+});
+document.addEventListener('mouseout', (e) => {
+  if (e.target.closest('.bm-tip')) hideBeginnerPopover();
+});
+document.addEventListener('focusin', (e) => {
+  const btn = e.target.closest('.bm-tip');
+  if (btn && state.beginnerMode) showBeginnerPopover(btn);
+});
+document.addEventListener('focusout', (e) => {
+  if (e.target.closest('.bm-tip')) hideBeginnerPopover();
+});
+
+document.getElementById('guide-fab')?.addEventListener('click', openGuideDrawer);
+document.getElementById('btn-close-guide')?.addEventListener('click', closeGuideDrawer);
+document.getElementById('guide-backdrop')?.addEventListener('click', closeGuideDrawer);
+document.getElementById('beginner-mode-toggle')?.addEventListener('change', (e) => {
+  applyBeginnerMode(e.target.checked);
+});
 document.getElementById('btn-explain').addEventListener('click', generatePortfolioExplain);
-document.getElementById('btn-close-explain').addEventListener('click', () => {
-  document.getElementById('ai-explain-box').classList.add('hidden');
+document.getElementById('btn-close-explain').addEventListener('click', closeExecutiveReportModal);
+document.getElementById('ai-explain-box')?.addEventListener('click', (e) => {
+  if (e.target.id === 'ai-explain-box') closeExecutiveReportModal();
+});
+document.getElementById('btn-exec-print')?.addEventListener('click', () => {
+  window.print();
+});
+document.getElementById('btn-exec-copy')?.addEventListener('click', async () => {
+  const btn = document.getElementById('btn-exec-copy');
+  if (!lastExecutiveSummaryPlainText) return;
+  try {
+    await navigator.clipboard.writeText(lastExecutiveSummaryPlainText);
+    if (btn) {
+      const orig = btn.textContent;
+      btn.textContent = '✓ Resumo Copiado!';
+      setTimeout(() => { btn.textContent = orig; }, 2200);
+    }
+    showToast('Resumo executivo copiado para a área de transferência.');
+  } catch (_) {
+    showToast('Não foi possível copiar automaticamente.');
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !document.getElementById('ai-explain-box')?.classList.contains('hidden')) {
+    closeExecutiveReportModal();
+  }
 });
 document.getElementById('btn-cancel-pdf').addEventListener('click', () => {
   document.getElementById('pdf-review-panel').classList.add('hidden');
@@ -4263,4 +5808,302 @@ document.getElementById('btn-toggle-ai-cfg').addEventListener('click', () => {
 document.getElementById('ai-config-form').addEventListener('submit', saveAiConfig);
 document.getElementById('btn-clear-ai-key').addEventListener('click', clearAiKeyToLocal);
 
+/* ==========================================================================
+   9. Dropdowns Customizados Dark (Substitui 100% dos <select> nativos)
+   ========================================================================== */
+
+let activeCustomSelect = null;
+
+function closeActiveCustomSelect(restoreFocus = false) {
+  if (!activeCustomSelect) return;
+  const { wrap, menu, trigger, onReposition, onOutsideClick, onDocKeydown } = activeCustomSelect;
+  wrap.classList.remove('is-open');
+  trigger.setAttribute('aria-expanded', 'false');
+  if (menu && menu.parentNode) menu.parentNode.removeChild(menu);
+  window.removeEventListener('scroll', onReposition, true);
+  window.removeEventListener('resize', onReposition);
+  document.removeEventListener('mousedown', onOutsideClick, true);
+  document.removeEventListener('keydown', onDocKeydown, true);
+  activeCustomSelect = null;
+  if (restoreFocus) trigger.focus();
+}
+
+function refreshCustomSelect(selectEl) {
+  if (!selectEl) return;
+  const api = selectEl._cselect;
+  if (!api) {
+    initCustomSelects(selectEl.parentElement || document);
+    return;
+  }
+  api.syncLabel();
+}
+
+function initCustomSelects(root = document) {
+  if (!root) return 0;
+  const selects = root.querySelectorAll ? root.querySelectorAll('select') : [];
+  let converted = 0;
+
+  selects.forEach((select) => {
+    if (select._cselect) {
+      select._cselect.syncLabel();
+      return;
+    }
+
+    select.classList.add('cselect-native-hidden');
+    select.tabIndex = -1;
+    select.setAttribute('aria-hidden', 'true');
+
+    const wrap = document.createElement('div');
+    wrap.className = 'cselect-wrap';
+    if (select.id) wrap.dataset.cselectFor = select.id;
+
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.className = 'cselect-trigger';
+    trigger.setAttribute('aria-haspopup', 'listbox');
+    trigger.setAttribute('aria-expanded', 'false');
+
+    const valueSpan = document.createElement('span');
+    valueSpan.className = 'cselect-value';
+
+    const chevron = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    chevron.setAttribute('class', 'cselect-chevron');
+    chevron.setAttribute('viewBox', '0 0 20 20');
+    chevron.setAttribute('fill', 'none');
+    chevron.innerHTML = '<path d="M5.5 7.5L10 12L14.5 7.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>';
+
+    trigger.appendChild(valueSpan);
+    trigger.appendChild(chevron);
+    wrap.appendChild(trigger);
+
+    select.parentNode.insertBefore(wrap, select.nextSibling);
+
+    const syncLabel = () => {
+      const selectedOpt = select.options[select.selectedIndex] || select.options[0];
+      valueSpan.textContent = selectedOpt ? selectedOpt.textContent.trim() : '';
+      trigger.disabled = Boolean(select.disabled);
+    };
+
+    const openMenu = () => {
+      if (select.disabled) return;
+      if (activeCustomSelect && activeCustomSelect.select === select) {
+        closeActiveCustomSelect(true);
+        return;
+      }
+      closeActiveCustomSelect(false);
+
+      const allOptions = Array.from(select.options).map((opt, idx) => ({
+        index: idx,
+        value: opt.value,
+        label: opt.textContent.trim(),
+        disabled: opt.disabled
+      }));
+
+      const menu = document.createElement('div');
+      menu.className = 'cselect-menu';
+      menu.setAttribute('role', 'listbox');
+
+      let searchInput = null;
+      if (allOptions.length > 10) {
+        const searchWrap = document.createElement('div');
+        searchWrap.className = 'cselect-search-wrap';
+        searchInput = document.createElement('input');
+        searchInput.type = 'text';
+        searchInput.className = 'cselect-search-input';
+        searchInput.placeholder = 'Buscar opção...';
+        searchInput.autocomplete = 'off';
+        searchWrap.appendChild(searchInput);
+        menu.appendChild(searchWrap);
+      }
+
+      const listEl = document.createElement('div');
+      listEl.className = 'cselect-list';
+      menu.appendChild(listEl);
+
+      let filtered = allOptions;
+      let highlightedIdx = Math.max(0, filtered.findIndex(o => o.value === select.value));
+
+      const selectOption = (opt) => {
+        if (!opt || opt.disabled) return;
+        const changed = select.value !== opt.value;
+        select.value = opt.value;
+        syncLabel();
+        closeActiveCustomSelect(true);
+        if (changed) {
+          select.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      };
+
+      const renderList = () => {
+        listEl.innerHTML = '';
+        if (!filtered.length) {
+          const empty = document.createElement('div');
+          empty.className = 'cselect-empty';
+          empty.textContent = 'Nenhuma opção encontrada.';
+          listEl.appendChild(empty);
+          return;
+        }
+        if (highlightedIdx < 0 || highlightedIdx >= filtered.length) highlightedIdx = 0;
+
+        filtered.forEach((opt, i) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'cselect-option';
+          btn.setAttribute('role', 'option');
+          const isSelected = opt.value === select.value;
+          btn.setAttribute('aria-selected', String(isSelected));
+          if (isSelected) btn.classList.add('is-selected');
+          if (i === highlightedIdx) btn.classList.add('is-highlighted');
+          if (opt.disabled) btn.disabled = true;
+
+          const lbl = document.createElement('span');
+          lbl.className = 'cselect-option-label';
+          lbl.textContent = opt.label;
+          btn.appendChild(lbl);
+
+          if (isSelected) {
+            const check = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+            check.setAttribute('class', 'cselect-check');
+            check.setAttribute('viewBox', '0 0 20 20');
+            check.setAttribute('fill', 'none');
+            check.innerHTML = '<path d="M4.5 10.5L8.2 14.2L15.5 6.8" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>';
+            btn.appendChild(check);
+          }
+
+          btn.addEventListener('mouseenter', () => {
+            highlightedIdx = i;
+            listEl.querySelectorAll('.cselect-option').forEach((el, idx) => {
+              el.classList.toggle('is-highlighted', idx === highlightedIdx);
+            });
+          });
+          btn.addEventListener('click', (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            selectOption(opt);
+          });
+
+          listEl.appendChild(btn);
+        });
+      };
+
+      const positionMenu = () => {
+        const rect = trigger.getBoundingClientRect();
+        const minW = Math.max(rect.width, 168);
+        const maxW = Math.min(window.innerWidth - 16, Math.max(minW, 300));
+        menu.style.minWidth = `${minW}px`;
+        menu.style.maxWidth = `${maxW}px`;
+
+        const menuH = Math.min(menu.offsetHeight || 280, 320);
+        const spaceBelow = window.innerHeight - rect.bottom - 10;
+        const spaceAbove = rect.top - 10;
+        const openAbove = spaceBelow < menuH && spaceAbove > spaceBelow;
+
+        const top = openAbove
+          ? Math.max(8, rect.top - menuH - 6)
+          : Math.min(window.innerHeight - menuH - 8, rect.bottom + 6);
+        const left = Math.min(
+          Math.max(8, rect.left),
+          Math.max(8, window.innerWidth - minW - 8)
+        );
+        menu.style.top = `${top}px`;
+        menu.style.left = `${left}px`;
+      };
+
+      renderList();
+      document.body.appendChild(menu);
+      wrap.classList.add('is-open');
+      trigger.setAttribute('aria-expanded', 'true');
+      positionMenu();
+
+      const selectedEl = listEl.querySelector('.cselect-option.is-selected');
+      if (selectedEl) selectedEl.scrollIntoView({ block: 'nearest' });
+
+      if (searchInput) {
+        searchInput.addEventListener('input', () => {
+          const q = searchInput.value.trim().toLowerCase();
+          filtered = q
+            ? allOptions.filter(o => o.label.toLowerCase().includes(q))
+            : allOptions;
+          highlightedIdx = 0;
+          renderList();
+          positionMenu();
+        });
+        setTimeout(() => searchInput.focus(), 0);
+      }
+
+      const onReposition = () => {
+        if (!document.body.contains(trigger)) {
+          closeActiveCustomSelect(false);
+          return;
+        }
+        positionMenu();
+      };
+
+      const onOutsideClick = (ev) => {
+        if (!menu.contains(ev.target) && !wrap.contains(ev.target)) {
+          closeActiveCustomSelect(false);
+        }
+      };
+
+      const onDocKeydown = (ev) => {
+        if (ev.key === 'Escape') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeActiveCustomSelect(true);
+        } else if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          if (!filtered.length) return;
+          highlightedIdx = (highlightedIdx + 1) % filtered.length;
+          renderList();
+          listEl.children[highlightedIdx]?.scrollIntoView({ block: 'nearest' });
+        } else if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          if (!filtered.length) return;
+          highlightedIdx = (highlightedIdx - 1 + filtered.length) % filtered.length;
+          renderList();
+          listEl.children[highlightedIdx]?.scrollIntoView({ block: 'nearest' });
+        } else if (ev.key === 'Enter') {
+          ev.preventDefault();
+          if (filtered[highlightedIdx]) selectOption(filtered[highlightedIdx]);
+        }
+      };
+
+      window.addEventListener('scroll', onReposition, true);
+      window.addEventListener('resize', onReposition);
+      document.addEventListener('mousedown', onOutsideClick, true);
+      document.addEventListener('keydown', onDocKeydown, true);
+
+      activeCustomSelect = { select, wrap, menu, trigger, onReposition, onOutsideClick, onDocKeydown };
+    };
+
+    trigger.addEventListener('click', (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      openMenu();
+    });
+
+    trigger.addEventListener('keydown', (ev) => {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp' || ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        openMenu();
+      }
+    });
+
+    select.addEventListener('change', syncLabel);
+
+    const observer = new MutationObserver(syncLabel);
+    observer.observe(select, { childList: true, subtree: true, attributes: true });
+
+    select._cselect = { wrap, trigger, syncLabel, openMenu, observer };
+    syncLabel();
+    converted += 1;
+  });
+
+  return converted;
+}
+
+initCustomSelects();
+syncCurrencySwitchers();
+applyBeginnerMode(state.beginnerMode);
+syncOverviewAporteShortcut();
 initAuthSession();

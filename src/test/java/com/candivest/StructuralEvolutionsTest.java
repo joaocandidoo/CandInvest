@@ -456,4 +456,74 @@ class StructuralEvolutionsTest {
                 .andExpect(jsonPath("$.total").value(0))
                 .andExpect(jsonPath("$.operacoes").isEmpty());
     }
+
+    @Test
+    void separacaoGlobalEuaCatalogo300PlusEApiGlobalDedica() throws Exception {
+        var allGlobal = GlobalAssetUniverse.all();
+        long uniqueTickers = allGlobal.stream().map(GlobalAssetUniverse.GlobalSeed::ticker).distinct().count();
+        long stocksCount = allGlobal.stream().filter(s -> s.assetType() == AssetType.STOCK_US).count();
+        long etfsCount = allGlobal.stream().filter(s -> s.assetType() == AssetType.ETF_US).count();
+        long reitsCount = allGlobal.stream().filter(s -> s.assetType() == AssetType.REIT_US).count();
+
+        assertThat(allGlobal.size()).isGreaterThanOrEqualTo(300);
+        assertThat(uniqueTickers).isEqualTo(allGlobal.size());
+        assertThat(stocksCount).isGreaterThanOrEqualTo(200);
+        assertThat(etfsCount).isGreaterThanOrEqualTo(45);
+        assertThat(reitsCount).isGreaterThanOrEqualTo(35);
+
+        Cookie session = loginDemo();
+
+        // /api/oportunidades padrao (mercado=B3) NAO mistura ativos GLOBAL
+        mockMvc.perform(get("/api/oportunidades").cookie(session)
+                        .param("mercado", "B3")
+                        .param("limite", "100"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totaisPorClasse.GLOBAL").doesNotExist())
+                .andExpect(jsonPath("$.items[?(@.tipoAtivo=='GLOBAL')]").isEmpty());
+
+        // /api/global/oportunidades traz 300+ ativos USD + contexto macro EUA
+        mockMvc.perform(get("/api/global/oportunidades").cookie(session)
+                        .param("tamanho", "20")
+                        .param("pagina", "1"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalGlobal").value(allGlobal.size()))
+                .andExpect(jsonPath("$.fxRateUsdBrl", greaterThan(1.0)))
+                .andExpect(jsonPath("$.usTreasury10y").value(4.20))
+                .andExpect(jsonPath("$.totaisPorSubClasse.STOCK_US").value((int) stocksCount))
+                .andExpect(jsonPath("$.totaisPorSubClasse.ETF_US").value((int) etfsCount))
+                .andExpect(jsonPath("$.totaisPorSubClasse.REIT_US").value((int) reitsCount))
+                .andExpect(jsonPath("$.items.length()").value(20))
+                .andExpect(jsonPath("$.items[0].moeda").value("USD"))
+                .andExpect(jsonPath("$.items[0].tetoBarsi6").value(nullValue()));
+
+        // Filtros por subClasse, tag e ordenacao
+        mockMvc.perform(get("/api/global/oportunidades").cookie(session)
+                        .param("subClasse", "REIT_US")
+                        .param("ordenar", "DY")
+                        .param("tamanho", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalFiltrado").value((int) reitsCount))
+                .andExpect(jsonPath("$.items[0].subClasse").value("REIT_US"));
+
+        mockMvc.perform(get("/api/global/oportunidades").cookie(session)
+                        .param("tag", "BIG_TECH")
+                        .param("tamanho", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalFiltrado", greaterThan(15)));
+
+        mockMvc.perform(get("/api/global/oportunidades").cookie(session)
+                        .param("tag", "DIVIDENDOS_USD")
+                        .param("tamanho", "10"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.totalFiltrado", greaterThan(50)));
+
+        // Detalhe de ativo global inclui subClasse, pl, fxRateUsdBrl e usTreasury10y
+        mockMvc.perform(get("/api/ativos/AAPL").cookie(session).param("periodo", "1A"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.moeda").value("USD"))
+                .andExpect(jsonPath("$.subClasse").value("STOCK_US"))
+                .andExpect(jsonPath("$.pl", greaterThan(10.0)))
+                .andExpect(jsonPath("$.fxRateUsdBrl", greaterThan(1.0)))
+                .andExpect(jsonPath("$.usTreasury10y").value(4.20));
+    }
 }

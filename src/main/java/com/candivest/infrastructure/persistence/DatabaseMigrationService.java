@@ -39,6 +39,7 @@ public class DatabaseMigrationService {
         ensureColumnExists("asset_fundamentals", "missing_fields", "TEXT NOT NULL DEFAULT ''");
         ensureColumnExists("asset_fundamentals", "moeda", "TEXT NOT NULL DEFAULT 'BRL'");
         ensureColumnExists("market_catalog", "moeda", "TEXT NOT NULL DEFAULT 'BRL'");
+        ensureColumnExists("market_catalog", "tags", "TEXT NOT NULL DEFAULT ''");
 
         List<String> fundCols = jdbc.query("PRAGMA table_info(asset_fundamentals)",
                 (rs, i) -> rs.getString("name").toLowerCase(Locale.ROOT));

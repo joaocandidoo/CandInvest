@@ -91,6 +91,23 @@ public class MarketHistoryRepository {
         }
     }
 
+    public Optional<LocalDate> findOldestPriceDate(String ticker) {
+        String clean = ticker.trim().toUpperCase(Locale.ROOT);
+        List<String> rows = jdbc.query(
+                "SELECT MIN(trade_date) FROM price_history WHERE ticker = ?",
+                (rs, i) -> rs.getString(1),
+                clean
+        );
+        if (rows.isEmpty() || rows.get(0) == null || rows.get(0).isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(LocalDate.parse(rows.get(0)));
+        } catch (Exception e) {
+            return Optional.empty();
+        }
+    }
+
     public int countPrices(String ticker) {
         String clean = ticker.trim().toUpperCase(Locale.ROOT);
         Integer total = jdbc.queryForObject(

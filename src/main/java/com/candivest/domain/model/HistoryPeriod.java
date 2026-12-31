@@ -12,6 +12,7 @@ public enum HistoryPeriod {
     A1("1A"),
     A2("2A"),
     A5("5A"),
+    A10("10A"),
     MAX("MAX");
 
     private final String code;
@@ -34,6 +35,7 @@ public enum HistoryPeriod {
             case A1 -> today.minusYears(1);
             case A2 -> today.minusYears(2);
             case A5 -> today.minusYears(5);
+            case A10 -> today.minusYears(10);
             case MAX -> LocalDate.of(1990, 1, 1);
         };
     }
@@ -51,7 +53,9 @@ public enum HistoryPeriod {
         if (norm.equals("1Y")) return A1;
         if (norm.equals("2Y")) return A2;
         if (norm.equals("5Y")) return A5;
+        if (norm.equals("10Y")) return A10;
+        if (norm.equals("MÁX")) return MAX;
         throw new IllegalArgumentException(
-                "periodo invalido: " + raw + " (use 7D, 1M, 3M, 6M, YTD, 1A, 2A, 5A ou MAX).");
+                "periodo invalido: " + raw + " (use 7D, 1M, 3M, 6M, YTD, 1A, 2A, 5A, 10A ou MAX).");
     }
 }

@@ -52,7 +52,7 @@ public class MarketCatalogService {
     private static final int MAX_BDRS = 150;
 
     private static final Set<String> VALID_SORT_KEYS = Set.of(
-            "SCORE", "DY", "MARGEM_SEGURANCA", "PVP", "PL", "LIQUIDEZ", "RENTABILIDADE"
+            "SCORE", "DY", "MARGEM_SEGURANCA", "PVP", "PL", "ROE", "COTACAO", "LIQUIDEZ", "RENTABILIDADE"
     );
 
     private static final List<EtfReference> CORE_ETFS = List.of(
@@ -109,6 +109,27 @@ public class MarketCatalogService {
             Map<String, Long> totaisPorClasse,
             Map<String, Long> totaisPorVeredito,
             List<String> setoresDisponiveis,
+            List<MarketCatalogItem> items,
+            BigDecimal fxRateUsdBrl,
+            BigDecimal usTreasury10y
+    ) {}
+
+    public record GlobalOportunidadesResponse(
+            String syncedAtIso,
+            boolean syncInProgress,
+            BigDecimal fxRateUsdBrl,
+            String fxRateProvider,
+            String fxRateDate,
+            BigDecimal usTreasury10y,
+            int totalGlobal,
+            int totalFiltrado,
+            int pagina,
+            int tamanho,
+            int totalPaginas,
+            Map<String, Long> totaisPorSubClasse,
+            Map<String, Long> totaisPorTag,
+            Map<String, Long> totaisPorVeredito,
+            List<String> setoresDisponiveis,
             List<MarketCatalogItem> items
     ) {}
 
@@ -117,6 +138,7 @@ public class MarketCatalogService {
     private final TradeRepository tradeRepository;
     private final PositionCalculator positionCalculator;
     private final MarketDataProvider marketDataProvider;
+    private final FxRateService fxRateService;
     private final ThesisEngine thesisEngine;
     private final ThesisConfig config;
 
@@ -133,6 +155,7 @@ public class MarketCatalogService {
             TradeRepository tradeRepository,
             PositionCalculator positionCalculator,
             MarketDataProvider marketDataProvider,
+            FxRateService fxRateService,
             ThesisEngine thesisEngine,
             ThesisConfig config
     ) {
@@ -141,6 +164,7 @@ public class MarketCatalogService {
         this.tradeRepository = tradeRepository;
         this.positionCalculator = positionCalculator;
         this.marketDataProvider = marketDataProvider;
+        this.fxRateService = fxRateService;
         this.thesisEngine = thesisEngine;
         this.config = config;
     }
@@ -162,7 +186,12 @@ public class MarketCatalogService {
     public void ensureSeedCatalogPopulated() {
         int total = catalogRepository.count();
         long globalCount = catalogRepository.countByTipoAtivo().getOrDefault(TipoAtivo.GLOBAL.name(), 0L);
-        if (total > 0 && globalCount >= GlobalAssetUniverse.all().size() && !catalogRepository.hasStaleGlobalValuation()) {
+        boolean badFixedIncome = catalogRepository.hasNegativeFixedIncomeRate();
+        if (total > 0
+                && globalCount >= GlobalAssetUniverse.all().size()
+                && !catalogRepository.hasStaleGlobalValuation()
+                && !catalogRepository.hasMissingGlobalTags()
+                && !badFixedIncome) {
             return;
         }
         MacroRatesDto macro = resolveMacroRates(false);
@@ -175,6 +204,8 @@ public class MarketCatalogService {
             }
             addFixedIncomeAndFunds(items, macro, nowIso);
             addFallbackEtfsIfMissing(items, macro, nowIso);
+        } else if (badFixedIncome) {
+            addFixedIncomeAndFunds(items, macro, nowIso);
         }
         addGlobalAssets(items, false, nowIso);
         catalogRepository.upsertBatch(items.values());
@@ -357,9 +388,48 @@ public class MarketCatalogService {
             Integer limite,
             Integer pagina
     ) {
+        return searchOpportunities(tiposAtivo, vereditos, setor, busca, ordenarPor, limite, pagina, null);
+    }
+
+    public OportunidadesResponse searchOpportunities(
+            List<String> tiposAtivo,
+            List<String> vereditos,
+            String setor,
+            String busca,
+            String ordenarPor,
+            Integer limite,
+            Integer pagina,
+            String mercado
+    ) {
         ensureSeedCatalogPopulated();
 
-        EnumSet<TipoAtivo> tipos = parseTiposAtivo(tiposAtivo);
+        EnumSet<TipoAtivo> requestedTipos = parseTiposAtivo(tiposAtivo);
+        boolean explicitlyAskedGlobal = tiposAtivo != null && tiposAtivo.stream()
+                .filter(s -> s != null && !s.isBlank())
+                .flatMap(s -> java.util.Arrays.stream(s.split(",")))
+                .anyMatch(p -> p.trim().equalsIgnoreCase("GLOBAL"));
+
+        String effectiveMarket;
+        if (mercado == null || mercado.isBlank()) {
+            effectiveMarket = explicitlyAskedGlobal ? "GLOBAL" : "B3";
+        } else {
+            effectiveMarket = mercado.trim().toUpperCase(Locale.ROOT);
+            if (!Set.of("B3", "GLOBAL", "TODOS").contains(effectiveMarket)) {
+                throw new IllegalArgumentException("mercado invalido: " + mercado + " (use B3, GLOBAL ou TODOS).");
+            }
+        }
+
+        EnumSet<TipoAtivo> tipos = EnumSet.copyOf(requestedTipos);
+        if ("B3".equals(effectiveMarket)) {
+            tipos.remove(TipoAtivo.GLOBAL);
+            if (tipos.isEmpty()) {
+                tipos = EnumSet.allOf(TipoAtivo.class);
+                tipos.remove(TipoAtivo.GLOBAL);
+            }
+        } else if ("GLOBAL".equals(effectiveMarket)) {
+            tipos = EnumSet.of(TipoAtivo.GLOBAL);
+        }
+
         EnumSet<Verdict> verdicts = parseVerdicts(vereditos);
 
         String sortKey = (ordenarPor == null || ordenarPor.isBlank())
@@ -367,7 +437,7 @@ public class MarketCatalogService {
                 : ordenarPor.trim().toUpperCase(Locale.ROOT);
         if (!VALID_SORT_KEYS.contains(sortKey)) {
             throw new IllegalArgumentException(
-                    "ordenarPor invalido: " + sortKey + " (use SCORE, DY, MARGEM_SEGURANCA, PVP, PL, LIQUIDEZ ou RENTABILIDADE).");
+                    "ordenarPor invalido: " + sortKey + " (use SCORE, DY, MARGEM_SEGURANCA, PVP, PL, ROE, COTACAO, LIQUIDEZ ou RENTABILIDADE).");
         }
 
         int effectiveLimit = limite == null ? 25 : Math.max(0, Math.min(limite, 1000));
@@ -388,20 +458,120 @@ public class MarketCatalogService {
                 ? (totalFiltrado > 0 ? 1 : 0)
                 : (int) Math.ceil((double) totalFiltrado / effectiveLimit);
 
+        FxRateService.FxQuote fx = fxRateService.getUsdBrlRate();
+        BigDecimal usTreasury10y = scale2(com.candivest.domain.rule.ValuationRule.DEFAULT_TREASURY_10Y * 100.0);
+
         return new OportunidadesResponse(
                 catalogRepository.findLastUpdatedAt().orElse(Instant.now().toString()),
                 syncing.get(),
                 resolveMacroRates(false),
-                catalogRepository.count(),
+                catalogRepository.countByMarket(effectiveMarket),
                 totalFiltrado,
                 effectivePage,
                 effectiveLimit,
                 totalPaginas,
-                catalogRepository.countByTipoAtivo(),
-                catalogRepository.countByVerdict(),
-                catalogRepository.listDistinctSectors(),
+                catalogRepository.countByTipoAtivoForMarket(effectiveMarket),
+                catalogRepository.countByVerdictForMarket(effectiveMarket),
+                catalogRepository.listDistinctSectorsForMarket(effectiveMarket),
+                enriched,
+                fx.rate(),
+                usTreasury10y
+        );
+    }
+
+    public GlobalOportunidadesResponse searchGlobalOpportunities(
+            List<String> subClassesRaw,
+            String setor,
+            String tag,
+            List<String> vereditosRaw,
+            String busca,
+            String ordenarPor,
+            Integer pagina,
+            Integer tamanho
+    ) {
+        ensureSeedCatalogPopulated();
+
+        EnumSet<AssetType> subClasses = parseGlobalSubClasses(subClassesRaw);
+        EnumSet<Verdict> verdicts = parseVerdicts(vereditosRaw);
+
+        String sortKey = (ordenarPor == null || ordenarPor.isBlank())
+                ? "SCORE"
+                : ordenarPor.trim().toUpperCase(Locale.ROOT);
+        if (!VALID_SORT_KEYS.contains(sortKey)) {
+            throw new IllegalArgumentException(
+                    "ordenar invalido: " + sortKey + " (use SCORE, DY, PL, ROE, PVP, COTACAO ou LIQUIDEZ).");
+        }
+
+        String normalizedTag = (tag == null || tag.isBlank() || tag.trim().equalsIgnoreCase("TODOS"))
+                ? null
+                : tag.trim().toUpperCase(Locale.ROOT);
+
+        int effectiveSize = tamanho == null ? 20 : Math.max(0, Math.min(tamanho, 500));
+        int effectivePage = pagina == null ? 1 : Math.max(1, pagina);
+        int offset = effectiveSize == 0 ? 0 : (effectivePage - 1) * effectiveSize;
+
+        EnumSet<TipoAtivo> globalOnly = EnumSet.of(TipoAtivo.GLOBAL);
+        int totalFiltrado = catalogRepository.countFilteredAdvanced(
+                globalOnly, subClasses, normalizedTag, verdicts, setor, busca
+        );
+        List<MarketCatalogItem> rawItems = catalogRepository.queryFilteredAdvanced(
+                globalOnly, subClasses, normalizedTag, verdicts, setor, busca, sortKey, effectiveSize, offset
+        );
+
+        Set<String> owned = findOwnedTickers();
+        List<MarketCatalogItem> enriched = rawItems.stream()
+                .map(i -> i.withInPortfolio(owned.contains(i.ticker())))
+                .toList();
+
+        int totalPaginas = effectiveSize == 0
+                ? (totalFiltrado > 0 ? 1 : 0)
+                : (int) Math.ceil((double) totalFiltrado / effectiveSize);
+
+        FxRateService.FxQuote fx = fxRateService.getUsdBrlRate();
+        BigDecimal usTreasury10y = scale2(com.candivest.domain.rule.ValuationRule.DEFAULT_TREASURY_10Y * 100.0);
+
+        return new GlobalOportunidadesResponse(
+                catalogRepository.findLastUpdatedAt().orElse(Instant.now().toString()),
+                syncing.get(),
+                fx.rate(),
+                fx.provider(),
+                fx.rateDate(),
+                usTreasury10y,
+                catalogRepository.countByMarket("GLOBAL"),
+                totalFiltrado,
+                effectivePage,
+                effectiveSize,
+                totalPaginas,
+                catalogRepository.countByGlobalSubClasse(),
+                catalogRepository.countGlobalByTags(List.of("BIG_TECH", "DIVIDENDOS_USD", "RENDA_MENSAL", "DIVIDEND_KING")),
+                catalogRepository.countByVerdictForMarket("GLOBAL"),
+                catalogRepository.listDistinctSectorsForMarket("GLOBAL"),
                 enriched
         );
+    }
+
+    public static EnumSet<AssetType> parseGlobalSubClasses(List<String> rawList) {
+        EnumSet<AssetType> set = EnumSet.noneOf(AssetType.class);
+        if (rawList == null || rawList.isEmpty()) {
+            return set;
+        }
+        for (String raw : rawList) {
+            if (raw == null) continue;
+            for (String part : raw.split(",")) {
+                String t = part.trim().toUpperCase(Locale.ROOT);
+                if (t.isEmpty() || t.equals("TODOS")) continue;
+                try {
+                    AssetType at = AssetType.valueOf(t);
+                    if (!at.isGlobal()) {
+                        throw new IllegalArgumentException("subClasse invalida para mercado global: " + t + " (use STOCK_US, ETF_US ou REIT_US).");
+                    }
+                    set.add(at);
+                } catch (IllegalArgumentException e) {
+                    throw new IllegalArgumentException("subClasse invalida: " + t + " (use TODOS, STOCK_US, ETF_US ou REIT_US).");
+                }
+            }
+        }
+        return set;
     }
 
     public List<MarketCatalogItem> queryForContribution(
@@ -471,30 +641,38 @@ public class MarketCatalogService {
 
     private void addGlobalAssets(Map<String, MarketCatalogItem> catalog, boolean fetchLive, String nowIso) {
         List<GlobalAssetUniverse.GlobalSeed> seeds = GlobalAssetUniverse.all();
+        // Popula todos os 300+ ativos globais imediatamente a partir do universo curado (sem travar startup).
+        for (GlobalAssetUniverse.GlobalSeed s : seeds) {
+            AssetFundamentals f = s.toFundamentals("Global Universe (USD)");
+            catalog.put(s.ticker(), evaluateFundamentalsToCatalog(f, s.refPriceUsd(), null, nowIso));
+        }
         if (!fetchLive) {
-            for (GlobalAssetUniverse.GlobalSeed s : seeds) {
-                AssetFundamentals f = s.toFundamentals("Global Universe (snapshot)");
-                catalog.put(s.ticker(), evaluateFundamentalsToCatalog(f, s.refPriceUsd(), null, nowIso));
-            }
             return;
         }
+        // Em sincronizacao explicita/background, atualiza em lote limitado os ativos mais liquidos sem bloquear o servidor.
+        List<GlobalAssetUniverse.GlobalSeed> topBatch = seeds.stream()
+                .sorted(Comparator.comparingDouble(GlobalAssetUniverse.GlobalSeed::dailyLiquidityUsd).reversed())
+                .limit(32)
+                .toList();
         ExecutorService pool = Executors.newFixedThreadPool(8);
+        long deadlineMs = System.currentTimeMillis() + 10_000L;
         try {
-            List<CompletableFuture<MarketCatalogItem>> futures = seeds.stream()
+            List<CompletableFuture<MarketCatalogItem>> futures = topBatch.stream()
                     .map(s -> CompletableFuture.supplyAsync(() -> {
                         AssetFundamentals f = marketDataProvider.fetchGlobalSnapshot(s.ticker())
-                                .orElseGet(() -> s.toFundamentals("Global Universe (snapshot)"));
+                                .orElseGet(() -> s.toFundamentals("Global Universe (USD)"));
                         return evaluateFundamentalsToCatalog(f, f.referencePrice(), null, nowIso);
                     }, pool))
                     .toList();
-            for (int i = 0; i < futures.size(); i++) {
+            for (CompletableFuture<MarketCatalogItem> fut : futures) {
+                long remaining = Math.max(250L, deadlineMs - System.currentTimeMillis());
                 try {
-                    MarketCatalogItem item = futures.get(i).get(8, TimeUnit.SECONDS);
-                    catalog.put(item.ticker(), item);
-                } catch (Exception e) {
-                    GlobalAssetUniverse.GlobalSeed s = seeds.get(i);
-                    AssetFundamentals f = s.toFundamentals("Global Universe (snapshot)");
-                    catalog.put(s.ticker(), evaluateFundamentalsToCatalog(f, s.refPriceUsd(), null, nowIso));
+                    MarketCatalogItem item = fut.get(remaining, TimeUnit.MILLISECONDS);
+                    if (item != null) {
+                        catalog.put(item.ticker(), item);
+                    }
+                } catch (Exception ignored) {
+                    // Mantem snapshot curado em caso de timeout ou rate-limit externo.
                 }
             }
         } finally {
@@ -503,22 +681,28 @@ public class MarketCatalogService {
     }
 
     public MacroRatesDto resolveMacroRates(boolean allowNetwork) {
+        double fallbackSelic = config.macro().selicNominal() * 100.0;
+        double fallbackCdi = Math.max(0.0, fallbackSelic - 0.10);
+        double fallbackIpca = config.macro().ipcaAnual() * 100.0;
+        double ntnb = config.macro().ntnbReal() * 100.0;
         if (allowNetwork || marketDataProvider.isMarketEnabled()) {
             Optional<MarketDataProvider.MacroRates> live = marketDataProvider.getOfficialMacroRates();
             if (live.isPresent()) {
+                double s = live.get().selicPct();
+                double c = live.get().cdiPct();
+                double i = live.get().ipcaPct();
+                double safeSelic = (s >= 2.0 && s <= 40.0) ? s : fallbackSelic;
+                double safeCdi = (c >= 2.0 && c <= 40.0) ? c : Math.max(0.0, safeSelic - 0.10);
+                double safeIpca = (i >= -5.0 && i <= 30.0) ? i : fallbackIpca;
                 return new MacroRatesDto(
-                        round2(live.get().selicPct()),
-                        round2(live.get().cdiPct()),
-                        round2(live.get().ipcaPct()),
-                        round2(config.macro().ntnbReal() * 100.0)
+                        round2(safeSelic),
+                        round2(safeCdi),
+                        round2(safeIpca),
+                        round2(ntnb)
                 );
             }
         }
-        double selic = config.macro().selicNominal() * 100.0;
-        double cdi = Math.max(0.0, selic - 0.10);
-        double ipca = config.macro().ipcaAnual() * 100.0;
-        double ntnb = config.macro().ntnbReal() * 100.0;
-        return new MacroRatesDto(round2(selic), round2(cdi), round2(ipca), round2(ntnb));
+        return new MacroRatesDto(round2(fallbackSelic), round2(fallbackCdi), round2(fallbackIpca), round2(ntnb));
     }
 
     private MarketCatalogItem buildStockFromFundamentus(
@@ -647,6 +831,15 @@ public class MarketCatalogService {
         BigDecimal divEbitda = fund.assetType().isFii() || fund.financialSector() || fund.isMissing(AssetFundamentals.DIV_LIQ_EBITDA)
                 ? null : scale2(fund.netDebtToEbitda());
 
+        List<String> tags = fund.assetType().isGlobal()
+                ? new ArrayList<>(GlobalAssetUniverse.tagsFor(fund.ticker()))
+                : List.of();
+        BigDecimal tetoApp = (!fund.assetType().isGlobal() && eval.applicableCeiling() != null && eval.applicableCeiling().signum() > 0)
+                ? eval.applicableCeiling() : null;
+        BigDecimal tetoBarsi = (!fund.assetType().isGlobal() && eval.tetoBarsi6() != null && eval.tetoBarsi6().signum() > 0)
+                ? eval.tetoBarsi6() : null;
+        BigDecimal tetoCdi = fund.assetType().isGlobal() ? null : eval.tetoAjustadoCdi();
+
         return new MarketCatalogItem(
                 fund.ticker(),
                 fund.name(),
@@ -662,9 +855,9 @@ public class MarketCatalogService {
                 divEbitda,
                 scale2(fund.dailyLiquidity()),
                 scale2(dyPctVal),
-                eval.applicableCeiling() != null && eval.applicableCeiling().signum() > 0 ? eval.applicableCeiling() : null,
-                eval.tetoBarsi6() != null && eval.tetoBarsi6().signum() > 0 ? eval.tetoBarsi6() : null,
-                eval.tetoAjustadoCdi(),
+                tetoApp,
+                tetoBarsi,
+                tetoCdi,
                 eval.cdiPct(),
                 eval.safetyMarginPct(),
                 eval.spreadOverNtnbPp(),
@@ -675,7 +868,8 @@ public class MarketCatalogService {
                 eval.camposFaltantes(),
                 fund.dataSource(),
                 nowIso,
-                fund.moeda()
+                fund.moeda(),
+                tags
         );
     }
 
@@ -837,11 +1031,12 @@ public class MarketCatalogService {
             double price, double netAnnualPct, int score, Verdict verdict,
             String summary, MacroRatesDto macro, String nowIso
     ) {
-        double realReturn = ((1.0 + netAnnualPct / 100.0) / (1.0 + macro.ipcaPct() / 100.0) - 1.0) * 100.0;
+        double safeNet = Math.max(0.0, netAnnualPct);
+        double realReturn = ((1.0 + safeNet / 100.0) / (1.0 + macro.ipcaPct() / 100.0) - 1.0) * 100.0;
         catalog.put(ticker, new MarketCatalogItem(
                 ticker, name, tipo, AssetType.ACAO, sector, false,
-                scale2(price), null, null, scale2(netAnnualPct), null, null,
-                scale2(100_000_000.0), scale2(netAnnualPct),
+                scale2(price), null, null, scale2(safeNet), null, null,
+                scale2(100_000_000.0), scale2(safeNet),
                 null, null, null, scale2(macro.cdiPct()),
                 scale2(realReturn), scale2(realReturn - macro.ntnbRealPct()),
                 verdict, score, summary,

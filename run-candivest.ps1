@@ -1,12 +1,32 @@
-# Sobe o CandInvest no terminal usando JDK 17 e Gradle disponiveis na maquina.
+# Sobe o CandInvest no terminal usando JDK 21 e Gradle disponiveis na maquina.
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
-$localJdk17 = Join-Path $env:USERPROFILE ".gemini\antigravity\scratch\.android-toolchain\jdk17"
 $localGradle = Join-Path $env:USERPROFILE ".gemini\antigravity\scratch\.android-toolchain\gradle-8.11.1\bin\gradle.bat"
 
-if (-not $env:JAVA_HOME -and (Test-Path $localJdk17)) {
-    $env:JAVA_HOME = $localJdk17
+function Find-Jdk21 {
+    $searchDirs = @(
+        @{ Path = "C:\Program Files\Java"; Filter = "jdk-21*" },
+        @{ Path = "C:\Program Files\Eclipse Adoptium"; Filter = "jdk-21*" },
+        @{ Path = (Join-Path $env:USERPROFILE ".jdks"); Filter = "*21*" }
+    )
+    foreach ($dir in $searchDirs) {
+        if (Test-Path $dir.Path) {
+            $match = Get-ChildItem $dir.Path -Directory -Filter $dir.Filter -ErrorAction SilentlyContinue |
+                Sort-Object Name -Descending |
+                Where-Object { Test-Path (Join-Path $_.FullName "bin\java.exe") } |
+                Select-Object -First 1
+            if ($match) { return $match.FullName }
+        }
+    }
+    return $null
+}
+
+if (-not $env:JAVA_HOME -or -not (Test-Path (Join-Path $env:JAVA_HOME "bin\java.exe"))) {
+    $detectedJdk21 = Find-Jdk21
+    if ($detectedJdk21) {
+        $env:JAVA_HOME = $detectedJdk21
+    }
 }
 if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin"))) {
     $env:Path = "$(Join-Path $env:JAVA_HOME 'bin');$env:Path"

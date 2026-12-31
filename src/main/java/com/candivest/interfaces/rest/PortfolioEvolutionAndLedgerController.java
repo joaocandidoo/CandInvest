@@ -97,10 +97,11 @@ public class PortfolioEvolutionAndLedgerController {
 
     @GetMapping("/proventos-agenda")
     public ResponseEntity<?> getProventosAgenda(
-            @RequestParam(required = false, defaultValue = "BRL") String moeda
+            @RequestParam(required = false, defaultValue = "BRL") String moeda,
+            @RequestParam(required = false, defaultValue = "1A") String periodo
     ) {
         try {
-            return ResponseEntity.ok(analyticsService.getDividendsAgenda(moeda));
+            return ResponseEntity.ok(analyticsService.getDividendsAgenda(moeda, periodo));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
         }

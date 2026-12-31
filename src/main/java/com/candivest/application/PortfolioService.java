@@ -444,6 +444,26 @@ public class PortfolioService {
             }
         }
 
+        if (fund != null && fund.assetType() != null && fund.assetType().isFii()
+                && B3MarketDataClient.isB3StockTicker(fund.ticker())) {
+            fund = new AssetFundamentals(
+                    fund.ticker(), fund.name(), AssetType.ACAO, fund.sector(),
+                    fund.financialSector(), fund.cyclical(), fund.understandsBusiness(),
+                    fund.referencePrice(), fund.bookValuePerShare(), fund.eps(),
+                    fund.avgDividendPerShare(), fund.dividendYield12m(), fund.roe(), fund.roe5yAvg(),
+                    fund.netDebtToEbitda(), fund.currentRatio(), fund.payoutRatio(),
+                    fund.payoutAbove100TwoYears(), fund.lossInTwoOfLastThreeYears(),
+                    fund.negativeOcfWithPositiveProfit(), fund.recurringDilution(),
+                    fund.piotroskiScore(), fund.altmanZDoublePrime(), fund.dailyLiquidity(),
+                    0.0, 0.0, fund.targetWeight(), fund.catalysts(), fund.risks(),
+                    fund.dataSource(), fund.updatedAt(), fund.missingFields(), fund.moeda()
+            );
+            try {
+                fundamentalRepository.upsertAll(List.of(fund));
+            } catch (Exception ignored) {
+            }
+        }
+
         BigDecimal fallbackPrice = BigDecimal.valueOf(Math.max(0.0, fund.referencePrice())).setScale(2, RoundingMode.HALF_UP);
         MarketDataProvider.Quote quote;
         try {
@@ -479,6 +499,12 @@ public class PortfolioService {
                 ? fund.dividendYield12m() * 100.0
                 : (price.doubleValue() > 0 ? (fund.avgDividendPerShare() / price.doubleValue()) * 100.0 : 0.0);
 
+        BigDecimal plBd = (fund.eps() != 0.0 && !fund.assetType().isFii() && fund.assetType() != AssetType.ETF_US)
+                ? scale2(price.doubleValue() / fund.eps())
+                : null;
+        BigDecimal fxUsdBrl = fxRateService.getUsdBrlRate().rate();
+        BigDecimal usT10y = scale2(com.candivest.domain.rule.ValuationRule.DEFAULT_TREASURY_10Y * 100.0);
+
         return Optional.of(new AssetDetailResponse(
                 fund.ticker(),
                 fund.name(),
@@ -509,7 +535,10 @@ public class PortfolioService {
                 evaluation.tetoAjustadoCdi(),
                 evaluation.motivoIndisponibilidade(),
                 fund.moeda(),
-                hp.code()
+                hp.code(),
+                plBd,
+                fxUsdBrl,
+                usT10y
         ));
     }
 
@@ -560,6 +589,8 @@ public class PortfolioService {
                 item.camposFaltantes(),
                 item.motivoIndisponibilidade()
         );
+        BigDecimal fxUsdBrl = fxRateService.getUsdBrlRate().rate();
+        BigDecimal usT10y = scale2(com.candivest.domain.rule.ValuationRule.DEFAULT_TREASURY_10Y * 100.0);
         return new AssetDetailResponse(
                 item.ticker(),
                 item.name(),
@@ -590,7 +621,10 @@ public class PortfolioService {
                 item.tetoAjustadoCdi(),
                 item.motivoIndisponibilidade(),
                 item.moeda(),
-                periodoCode
+                periodoCode,
+                item.pl(),
+                fxUsdBrl,
+                usT10y
         );
     }
 
