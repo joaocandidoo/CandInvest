@@ -2,11 +2,27 @@
    CandInvest — Frontend Modular (Auth, Mascara BRL, Abas, Importacao & Ze IA)
    ========================================================================== */
 
-const brl = (v) => Number(v || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
-const usd = (v) => 'US$ ' + Number(v || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const fmtPtBrNumber = (v, decimals = 2) => {
+  const num = Number(v);
+  const safe = Number.isFinite(num) ? num : 0;
+  const sign = safe < 0 ? '-' : '';
+  const [intPart, decPart] = Math.abs(safe).toFixed(decimals).split('.');
+  const grouped = intPart.replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return decimals > 0 ? `${sign}${grouped},${decPart}` : `${sign}${grouped}`;
+};
+const brl = (v) => {
+  const num = Number(v || 0);
+  const safe = Number.isFinite(num) ? num : 0;
+  return `${safe < 0 ? '-' : ''}R$ ${fmtPtBrNumber(Math.abs(safe), 2)}`;
+};
+const usd = (v) => {
+  const num = Number(v || 0);
+  const safe = Number.isFinite(num) ? num : 0;
+  return `${safe < 0 ? '-' : ''}US$ ${fmtPtBrNumber(Math.abs(safe), 2)}`;
+};
 const fmtMoney = (v, moeda) => String(moeda || 'BRL').toUpperCase() === 'USD' ? usd(v) : brl(v);
 const fmtDisplay = (v) => fmtMoney(v, state.displayCurrency);
-const pct = (v) => `${Number(v || 0).toFixed(2).replace('.', ',')}%`;
+const pct = (v) => `${fmtPtBrNumber(v, 2)}%`;
 
 const STORAGE_CURRENCY_KEY = 'candinvest_display_currency';
 const STORAGE_BEGINNER_KEY = 'candinvest_beginner_mode';
@@ -1002,7 +1018,7 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
   const uid = opts.idPrefix || `donut-${Math.random().toString(36).slice(2, 8)}`;
   const moeda = opts.moeda || state.displayCurrency || 'BRL';
   const fmtCur = (v) => fmtMoney(v, moeda);
-  const radius = 74;
+  const radius = 79;
   const cx = 105;
   const cy = 105;
   const circumference = 2 * Math.PI * radius;
@@ -1024,7 +1040,7 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
         cx="${cx}" cy="${cy}" r="${radius}"
         fill="transparent"
         stroke="${s.color}"
-        stroke-width="22"
+        stroke-width="18"
         stroke-dasharray="${segLen.toFixed(2)} ${(circumference - segLen).toFixed(2)}"
         stroke-dashoffset="${dashOffset.toFixed(2)}"
         transform="rotate(-90 ${cx} ${cy})"
@@ -1049,7 +1065,7 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
     <div class="donut-layout" id="${uid}">
       <div class="donut-svg-wrap">
         <svg class="donut-svg" viewBox="0 0 210 210" aria-label="Alocação por classe">
-          <circle cx="${cx}" cy="${cy}" r="${radius}" fill="transparent" stroke="rgba(255,255,255,0.05)" stroke-width="22" />
+          <circle cx="${cx}" cy="${cy}" r="${radius}" fill="transparent" stroke="rgba(255,255,255,0.05)" stroke-width="18" />
           ${circlesHtml}
         </svg>
         <div class="donut-center">
@@ -1076,7 +1092,7 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
     root.querySelectorAll('.donut-slice').forEach(el => {
       const active = el.dataset.sliceKey === key;
       el.classList.toggle('is-active', active);
-      el.setAttribute('stroke-width', active ? '26' : '22');
+      el.setAttribute('stroke-width', active ? '22' : '18');
     });
     root.querySelectorAll('.donut-legend-row').forEach(el => {
       el.classList.toggle('is-active', el.dataset.sliceKey === key);
@@ -1091,7 +1107,7 @@ function renderInteractiveDonut(containerEl, slices, totalValue, opts = {}) {
     svg.classList.remove('has-hover');
     root.querySelectorAll('.donut-slice').forEach(el => {
       el.classList.remove('is-active');
-      el.setAttribute('stroke-width', '22');
+      el.setAttribute('stroke-width', '18');
     });
     root.querySelectorAll('.donut-legend-row').forEach(el => {
       el.classList.remove('is-active');
@@ -3528,8 +3544,8 @@ function renderAssetDetailContent(a) {
       { label: 'Teto Barsi (6%)', tip: 'tetoBarsi', val: tetoBarsiFmt, sub: unavailSub(tetoBarsiFmt) },
       { label: cdiLabel, val: tetoCdiFmt, sub: unavailSub(tetoCdiFmt) },
       { label: 'CDI Referencia', val: fmtValPct(cdiPct) },
-      { label: 'P/VP Atual', tip: 'pvp', val: `${ev.pvpRatio ?? '—'}x` },
-      { label: 'Spread vs NTN-B', val: `${Number(ev.spreadOverNtnbPp || 0) >= 0 ? '+' : ''}${ev.spreadOverNtnbPp ?? 0} p.p.` },
+      { label: 'P/VP Atual', tip: 'pvp', val: ev.pvpRatio != null && Number.isFinite(Number(ev.pvpRatio)) ? `${fmtPtBrNumber(ev.pvpRatio, 2)}x` : '—' },
+      { label: 'Spread vs NTN-B', val: ev.spreadOverNtnbPp != null && Number.isFinite(Number(ev.spreadOverNtnbPp)) ? `${Number(ev.spreadOverNtnbPp) >= 0 ? '+' : ''}${fmtPtBrNumber(ev.spreadOverNtnbPp, 2)} p.p.` : '—' },
       { label: 'Dividend Yield (12m)', tip: 'dy', val: pct(a.dividendYield12mPct) },
       { label: 'Liquidez Diaria', val: fmtMoney(a.dailyLiquidity, assetMoeda) },
       { label: 'Vacancia', val: pct(a.vacancyRatePct) },
@@ -3547,7 +3563,7 @@ function renderAssetDetailContent(a) {
       { label: cdiLabel, val: tetoCdiFmt, sub: unavailSub(tetoCdiFmt) },
       { label: 'CDI Referencia', val: fmtValPct(cdiPct) },
       { label: 'Numero de Graham', tip: 'graham', val: grahamFmt, sub: unavailSub(grahamFmt) },
-      { label: 'Margem de Seguranca', tip: 'margem', val: `${Number(ev.safetyMarginPct || 0) >= 0 ? '+' : ''}${ev.safetyMarginPct ?? 0}%` },
+      { label: 'Margem de Seguranca', tip: 'margem', val: ev.safetyMarginPct != null && Number.isFinite(Number(ev.safetyMarginPct)) ? `${Number(ev.safetyMarginPct) >= 0 ? '+' : ''}${fmtPtBrNumber(ev.safetyMarginPct, 2)}%` : '—' },
       { label: 'Dividend Yield (12m)', tip: 'dy', val: pct(a.dividendYield12mPct) },
       { label: 'ROE / Div.EBITDA', tip: 'roe', val: a.roePct != null && Number(a.roePct) > 0 ? `${pct(a.roePct)} · ${divEbitdaFmt}` : (divEbitdaFmt !== 'N/D' ? `N/D · ${divEbitdaFmt}` : 'N/D') }
     ];
@@ -5071,15 +5087,6 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  // Atalhos rapidos do Card-Atalho "Proximo Aporte" na Visao Geral
-  const ovAportePill = e.target.closest('[data-overview-aporte-cents]');
-  if (ovAportePill) {
-    const cents = Number(ovAportePill.dataset.overviewAporteCents);
-    state.aporteCents = cents;
-    syncOverviewAporteShortcut(true);
-    return;
-  }
-
   // Atalhos rapidos de valor do Simulador de Aporte
   const amountPill = e.target.closest('[data-aporte-cents]');
   if (amountPill) {
@@ -5318,17 +5325,8 @@ function syncAporteClassAndSubfilters() {
 function syncOverviewAporteShortcut(forceInputs = false) {
   const cents = state.aporteCents;
   const simInput = document.getElementById('aporte-masked-input');
-  const ovInput = document.getElementById('overview-aporte-input');
   if (simInput && (forceInputs || document.activeElement !== simInput)) setMaskedCents(simInput, cents);
-  if (ovInput && (forceInputs || document.activeElement !== ovInput)) setMaskedCents(ovInput, cents);
   syncAporteShortcutHighlight(cents);
-  document.querySelectorAll('[data-overview-aporte-cents]').forEach(btn => {
-    btn.classList.toggle('active', Number(btn.dataset.overviewAporteCents) === cents);
-  });
-  const modeSummary = document.getElementById('overview-aporte-mode-summary');
-  if (modeSummary) {
-    modeSummary.textContent = APORTE_MODO_LABELS[state.aporteFilters.modoAlocacao] || APORTE_MODO_LABELS.HIBRIDO;
-  }
 }
 
 function goToAporteInteligente(centsOverride) {
@@ -5341,12 +5339,8 @@ function goToAporteInteligente(centsOverride) {
   switchPortfolioSubTab('aporte');
 }
 
-// Inicializacao das mascaras BRL (Simulador de Aporte + Atalho Visao Geral + Preco Medio + Venda)
+// Inicializacao das mascaras BRL (Simulador de Aporte + Preco Medio + Venda)
 bindBrlCurrencyMask(document.getElementById('aporte-masked-input'), state.aporteCents, (cents) => {
-  state.aporteCents = cents;
-  syncOverviewAporteShortcut();
-});
-bindBrlCurrencyMask(document.getElementById('overview-aporte-input'), state.aporteCents, (cents) => {
   state.aporteCents = cents;
   syncOverviewAporteShortcut();
 });
@@ -5358,15 +5352,6 @@ document.getElementById('aporte-masked-input').addEventListener('keydown', (e) =
     e.preventDefault();
     loadAporteSugestao();
   }
-});
-document.getElementById('overview-aporte-input')?.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    e.preventDefault();
-    goToAporteInteligente();
-  }
-});
-document.getElementById('btn-overview-goto-aporte')?.addEventListener('click', () => {
-  goToAporteInteligente();
 });
 
 // Controles de filtro do Simulador de Aporte (incluindo modoAlocacao)

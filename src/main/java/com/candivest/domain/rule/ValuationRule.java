@@ -310,7 +310,7 @@ public class ValuationRule implements ThesisRule {
         double minMargin = config.acoes().margemSegurancaMinima() * 100.0;
         double idealMargin = config.acoes().margemSegurancaIdeal() * 100.0;
 
-        String metric = String.format(PT_BR, "Teto R$ %.2f | Margem %+.1f%%",
+        String metric = String.format(PT_BR, "Teto R$ %,.2f | Margem %+.1f%%",
                 m.applicableCeiling().doubleValue(), margin);
 
         if (margin >= idealMargin) {
@@ -318,7 +318,7 @@ public class ValuationRule implements ThesisRule {
                     "Valuation", "Regra Dual (Bazin 6% + NTN-B + Graham)", metric,
                     RuleStatus.APROVADO, 95,
                     String.format(PT_BR,
-                            "Desconto forte: margem de %.1f%% acima do alvo de %.0f%% (Bazin 6%%: R$ %.2f | NTN-B: R$ %.2f).",
+                            "Desconto forte: margem de %.1f%% acima do alvo de %.0f%% (Bazin 6%%: R$ %,.2f | NTN-B: R$ %,.2f).",
                             margin, idealMargin, m.bazin6Ceiling().doubleValue(), m.ntnbCeiling().doubleValue()),
                     "Bazin, Graham & Regra Dual NTN-B"
             );
@@ -340,7 +340,7 @@ public class ValuationRule implements ThesisRule {
                 "Valuation", "Regra Dual (Bazin 6% + NTN-B + Graham)", metric,
                 RuleStatus.ALERTA, 15,
                 String.format(PT_BR,
-                        "Acima do teto conservador (R$ %.2f; margem de %.1f%%). Sem margem de seguranca para renda passiva.",
+                        "Acima do teto conservador (R$ %,.2f; margem de %.1f%%). Sem margem de seguranca para renda passiva.",
                         m.applicableCeiling().doubleValue(), margin),
                 "Bazin, Graham & Regra Dual NTN-B"
         );

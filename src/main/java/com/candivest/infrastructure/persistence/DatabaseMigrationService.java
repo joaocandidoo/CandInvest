@@ -56,8 +56,25 @@ public class DatabaseMigrationService {
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_dividend_history_ticker_date ON dividend_history (ticker, pay_date)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_portfolio_tx_user_date ON portfolio_transactions (user_id, data_operacao DESC, id DESC)");
         jdbc.execute("CREATE INDEX IF NOT EXISTS idx_portfolio_tx_user_ticker ON portfolio_transactions (user_id, ticker, data_operacao ASC)");
+        ensureNoticiasCacheTable();
         backfillPortfolioTransactionsIfEmpty();
         initialized = true;
+    }
+
+    private void ensureNoticiasCacheTable() {
+        jdbc.execute("""
+                CREATE TABLE IF NOT EXISTS noticias_cache (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    chave TEXT NOT NULL,
+                    titulo TEXT NOT NULL,
+                    fonte TEXT NOT NULL DEFAULT '',
+                    url TEXT NOT NULL,
+                    resumo TEXT NOT NULL DEFAULT '',
+                    publicado_em TEXT NOT NULL,
+                    coletado_em TEXT NOT NULL
+                )
+                """);
+        jdbc.execute("CREATE INDEX IF NOT EXISTS idx_noticias_cache_chave_coletado ON noticias_cache (chave, coletado_em)");
     }
 
     private void ensureColumnExists(String table, String column, String definition) {

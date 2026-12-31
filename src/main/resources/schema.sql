@@ -192,3 +192,16 @@ CREATE TABLE IF NOT EXISTS allocation_targets (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (user_id, classe)
 );
+
+CREATE TABLE IF NOT EXISTS noticias_cache (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chave TEXT NOT NULL,
+    titulo TEXT NOT NULL,
+    fonte TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL,
+    resumo TEXT NOT NULL DEFAULT '',
+    publicado_em TEXT NOT NULL,
+    coletado_em TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_noticias_cache_chave_coletado ON noticias_cache (chave, coletado_em);

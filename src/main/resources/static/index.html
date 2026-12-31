@@ -251,7 +251,7 @@
           </div>
 
           <!-- =============================================================
-               ABA 1: VISAO GERAL (100% LARGURA + EVOLUCAO + ROSCA + APORTE)
+               ABA 1: VISAO GERAL (100% LARGURA + EVOLUCAO & ROSCA LADO A LADO)
                ============================================================= -->
           <section id="tab-overview" class="tab-pane">
             <div class="currency-context-bar">
@@ -269,83 +269,44 @@
             <div id="alerts-box"></div>
             <div class="kpis" id="kpis"></div>
 
-            <!-- Linha 1: Grafico de Evolucao Patrimonial (Largura Total) -->
-            <div class="card evolution-card" style="margin-top: 18px;">
-              <div class="section-head">
-                <div>
-                  <div class="evo-title-row">
-                    <h2 class="card-title">Evolução Patrimonial</h2>
-                    <span class="evo-delta-badge tabular hidden" id="overview-evo-delta"></span>
-                  </div>
-                  <span class="section-hint">Patrimônio consolidado vs. custo das posições no período</span>
-                </div>
-                <div class="evo-controls">
-                  <div class="period-pills" data-evo-scope="overview">
-                    <button type="button" class="chip-btn" data-evo-period="1M">1M</button>
-                    <button type="button" class="chip-btn" data-evo-period="3M">3M</button>
-                    <button type="button" class="chip-btn" data-evo-period="6M">6M</button>
-                    <button type="button" class="chip-btn active" data-evo-period="1A">1A</button>
-                    <button type="button" class="chip-btn" data-evo-period="2A">2A</button>
-                    <button type="button" class="chip-btn" data-evo-period="5A">5A</button>
-                    <button type="button" class="chip-btn" data-evo-period="10A">10A</button>
-                    <button type="button" class="chip-btn" data-evo-period="MAX">MÁX</button>
-                  </div>
-                </div>
-              </div>
-              <div class="chart-legend">
-                <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#d4af6a"></i>Patrimônio</span>
-                <span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#64748b"></i>Custo das Posições</span>
-              </div>
-              <div class="chart-container chart-container-lg" id="overview-evolution-chart">
-                <div class="chart-empty">Carregando evolução patrimonial...</div>
-              </div>
-            </div>
-
-            <!-- Linha 2: Rosca Interativa de Alocacao & Vereditos + Card-Atalho Proximo Aporte -->
+            <!-- Linha Dupla: Evolucao Patrimonial (Esquerda) + Alocacao por Classe & Vereditos (Direita) -->
             <div class="overview-grid">
-              <!-- Card Esquerdo: Rosca Interativa + Vereditos -->
-              <div class="card" id="allocation-summary-box"></div>
-
-              <!-- Card Direito: Atalho Compacto Proximo Aporte -->
-              <div class="card overview-aporte-shortcut-card">
+              <div class="card evolution-card overview-evo-card">
                 <div class="section-head">
                   <div>
-                    <h2 class="card-title">Próximo Aporte</h2>
-                    <span class="section-hint">Atalho rápido para o Simulador de Aporte Inteligente</span>
+                    <div class="evo-title-row">
+                      <h2 class="card-title">Evolução Patrimonial</h2>
+                      <span class="evo-delta-badge tabular hidden" id="overview-evo-delta"></span>
+                    </div>
+                    <span class="section-hint">Patrimônio consolidado vs. custo das posições no período</span>
+                  </div>
+                  <div class="evo-controls">
+                    <div class="period-pills" data-evo-scope="overview">
+                      <button type="button" class="chip-btn" data-evo-period="1M">1M</button>
+                      <button type="button" class="chip-btn" data-evo-period="3M">3M</button>
+                      <button type="button" class="chip-btn" data-evo-period="6M">6M</button>
+                      <button type="button" class="chip-btn active" data-evo-period="1A">1A</button>
+                      <button type="button" class="chip-btn" data-evo-period="2A">2A</button>
+                      <button type="button" class="chip-btn" data-evo-period="5A">5A</button>
+                      <button type="button" class="chip-btn" data-evo-period="10A">10A</button>
+                      <button type="button" class="chip-btn" data-evo-period="MAX">MÁX</button>
+                    </div>
                   </div>
                 </div>
-
-                <div class="overview-aporte-body">
-                  <div class="currency-field">
-                    <span class="currency-prefix">R$</span>
-                    <input
-                      id="overview-aporte-input"
-                      class="currency-input"
-                      type="text"
-                      inputmode="numeric"
-                      value="1.000,00"
-                      aria-label="Valor rápido do próximo aporte em Reais"
-                      autocomplete="off"
-                    />
-                  </div>
-
-                  <div class="shortcut-row" id="overview-aporte-shortcuts">
-                    <button type="button" class="amount-pill" data-overview-aporte-cents="50000">R$ 500</button>
-                    <button type="button" class="amount-pill active" data-overview-aporte-cents="100000">R$ 1.000</button>
-                    <button type="button" class="amount-pill" data-overview-aporte-cents="200000">R$ 2.000</button>
-                  </div>
-
-                  <div class="overview-aporte-mode-line">
-                    <span class="overview-aporte-mode-dot"></span>
-                    <span>Modo ativo: <strong id="overview-aporte-mode-summary">Híbrido · Metas + Tese</strong></span>
-                  </div>
-
-                  <button id="btn-overview-goto-aporte" class="gold-btn" type="button" style="width: 100%;">
-                    Simular Aporte Completo →
-                  </button>
+                <div class="chart-legend">
+                  <span class="chart-legend-item"><i class="chart-legend-swatch" style="background:#d4af6a"></i>Patrimônio</span>
+                  <span class="chart-legend-item"><i class="chart-legend-swatch dashed" style="border-color:#64748b"></i>Custo das Posições</span>
+                </div>
+                <div class="chart-container chart-container-lg" id="overview-evolution-chart">
+                  <div class="chart-empty">Carregando evolução patrimonial...</div>
                 </div>
               </div>
+
+              <div class="card overview-alloc-card" id="allocation-summary-box"></div>
             </div>
+
+            <!-- Container pronto para secao full-width abaixo da linha dupla -->
+            <div id="overview-bottom-slot" class="overview-bottom-slot"></div>
           </section>
 
           <!-- =============================================================

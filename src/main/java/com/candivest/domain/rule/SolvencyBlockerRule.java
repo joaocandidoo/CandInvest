@@ -95,8 +95,8 @@ public class SolvencyBlockerRule implements ThesisRule {
 
     private RuleResult evaluateFiiSafety(AssetFundamentals asset, ThesisConfig config, List<String> blockers) {
         if (asset.dailyLiquidity() < config.fiis().liquidezDiariaMinima()) {
-            blockers.add(String.format(PT_BR, "liquidez diaria de R$ %.0f abaixo do minimo de R$ 1 mi",
-                    asset.dailyLiquidity()));
+            blockers.add(String.format(PT_BR, "liquidez diária de %s abaixo do mínimo de %s",
+                    formatBrl(asset.dailyLiquidity()), formatMinLiquidity(config.fiis().liquidezDiariaMinima())));
         }
         if (asset.assetType() == AssetType.FII_TIJOLO && asset.vacancyRate() > config.fiis().vacanciaMaxima()) {
             blockers.add(String.format(PT_BR, "vacancia de %.1f%% acima do teto de %.0f%%",
@@ -122,7 +122,7 @@ public class SolvencyBlockerRule implements ThesisRule {
         return new RuleResult(
                 "Seguranca", "Bloqueios de Risco (Munger / FII)", metric,
                 RuleStatus.APROVADO, 92,
-                "Sem travas de risco: liquidez folgada acima de R$ 1 mi/dia e carteira sem concentracao excessiva.",
+                "Sem travas de risco: liquidez folgada acima de " + formatMinLiquidity(config.fiis().liquidezDiariaMinima()) + "/dia e carteira sem concentracao excessiva.",
                 "Tese Candivest (Secoes 3 e 5)"
         );
     }
@@ -210,5 +210,16 @@ public class SolvencyBlockerRule implements ThesisRule {
     @Override
     public int weight(ThesisConfig config) {
         return config.pesos().seguranca();
+    }
+
+    private static String formatBrl(double value) {
+        return String.format(PT_BR, "R$ %,.2f", value);
+    }
+
+    private static String formatMinLiquidity(double minLiquidity) {
+        if (Math.abs(minLiquidity - 1_000_000.0) < 0.01) {
+            return "R$ 1 milhão";
+        }
+        return formatBrl(minLiquidity);
     }
 }

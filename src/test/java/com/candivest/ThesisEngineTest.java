@@ -110,4 +110,21 @@ class ThesisEngineTest {
         assertThat(evalMxrf.verdict()).isEqualTo(Verdict.COMPRAR);
         assertThat(evalHglg.verdict()).isEqualTo(Verdict.AGUARDAR);
     }
+
+    @Test
+    void deveBloquearFiiComLiquidezAbaixoDeUmMilhaoFormatadoEmPtBr() {
+        AssetFundamentals fiiBaixaLiq = new AssetFundamentals(
+                "TEST11", "FII Teste Liquidez", AssetType.FII_TIJOLO, "FII Lajes", false, false, true,
+                9.50, 100.00, 0, 1.20, 0.1263, 0, 0, 0, 0, 0.95,
+                false, false, false, false, 0, 0,
+                146_128.0, 0.05, 0.10, 0.15, "", "", "Bigdata.com", "2026-12-22"
+        );
+
+        ThesisEvaluation eval = engine.evaluate(fiiBaixaLiq, new BigDecimal("9.50"));
+
+        assertThat(eval.blocked()).isTrue();
+        assertThat(eval.verdict()).isEqualTo(Verdict.EVITAR);
+        assertThat(eval.decisionMessage())
+                .contains("liquidez diária de R$ 146.128,00 abaixo do mínimo de R$ 1 milhão");
+    }
 }

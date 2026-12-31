@@ -206,7 +206,7 @@ public class ThesisEngine {
             case COMPRAR -> asset.assetType().isFii()
                     ? String.format(PT_BR, "Bom momento: P/VP em %.2fx e premio de %+.2f p.p. acima da NTN-B.",
                     m.pvpRatio().doubleValue(), m.spreadOverNtnbPp().doubleValue())
-                    : String.format(PT_BR, "Boa janela de aporte: %.1f%% de margem abaixo do teto de R$ %.2f.",
+                    : String.format(PT_BR, "Boa janela de aporte: %.1f%% de margem abaixo do teto de R$ %,.2f.",
                     m.safetyMarginPct().doubleValue(), m.applicableCeiling().doubleValue());
             case AGUARDAR -> asset.assetType().isFii()
                     ? String.format(PT_BR, "Fundo solido, mas o premio sobre a NTN-B (%+.2f p.p.) esta apertado hoje.",
@@ -214,7 +214,7 @@ public class ThesisEngine {
                     : (asset.roe() > 0 && asset.roe() < activeConfig.acoes().roeMinimo()
                     ? String.format(PT_BR, "Descontada no preco, mas ROE atual (%.1f%%) pede cautela.", asset.roe() * 100)
                     : String.format(PT_BR, "Empresa boa, porem com margem curta (%.1f%%) para novo aporte.", m.safetyMarginPct().doubleValue()));
-            case CARO -> String.format(PT_BR, "Qualidade alta, mas preco acima do teto de renda passiva (R$ %.2f).",
+            case CARO -> String.format(PT_BR, "Qualidade alta, mas preco acima do teto de renda passiva (R$ %,.2f).",
                     m.applicableCeiling().doubleValue());
             case INCONCLUSIVO -> "Dados insuficientes para uma conclusao.";
             case EVITAR -> results.stream()
@@ -246,9 +246,9 @@ public class ThesisEngine {
             double pe = (asset.eps() > 0 && price > 0) ? price / asset.eps() : 0.0;
             if (verdict == Verdict.CARO) {
                 return asset.assetType() == AssetType.REIT_US
-                        ? String.format(PT_BR, "Evitar aporte em US$ %.2f: REIT negocia com agio relevante (P/VP %.2fx). Teto Barsi 6%% nao se aplica.",
+                        ? String.format(PT_BR, "Evitar aporte em US$ %,.2f: REIT negocia com agio relevante (P/VP %.2fx). Teto Barsi 6%% nao se aplica.",
                         price, m.pvpRatio().doubleValue())
-                        : String.format(PT_BR, "Evitar aporte em US$ %.2f: negocio de qualidade (ROE %.1f%%), mas negocia a P/L %.1fx esticado. Preco-teto Barsi nao se aplica a ativos globais.",
+                        : String.format(PT_BR, "Evitar aporte em US$ %,.2f: negocio de qualidade (ROE %.1f%%), mas negocia a P/L %.1fx esticado. Preco-teto Barsi nao se aplica a ativos globais.",
                         price, asset.roe() * 100.0, pe);
             }
             if (verdict == Verdict.AGUARDAR) {
@@ -260,14 +260,14 @@ public class ThesisEngine {
                 return "Manter no radar global e aguardar melhor ponto em USD. " + alert;
             }
             return asset.assetType() == AssetType.ETF_US
-                    ? String.format(PT_BR, "Aprovado para exposicao global em US$ %.2f: ETF liquido e diversificado em dolar (Teto Barsi 6%% nao aplicado).", price)
-                    : String.format(PT_BR, "Aprovado para exposicao global em US$ %.2f: passa sem travas de risco, com P/L %.1fx e ROE %.1f%% coerentes em dolar (Teto Barsi 6%% nao aplicado).",
+                    ? String.format(PT_BR, "Aprovado para exposicao global em US$ %,.2f: ETF liquido e diversificado em dolar (Teto Barsi 6%% nao aplicado).", price)
+                    : String.format(PT_BR, "Aprovado para exposicao global em US$ %,.2f: passa sem travas de risco, com P/L %.1fx e ROE %.1f%% coerentes em dolar (Teto Barsi 6%% nao aplicado).",
                     price, pe, asset.roe() * 100.0);
         }
 
         if (verdict == Verdict.CARO) {
             return String.format(PT_BR,
-                    "Evitar aporte neste preco (R$ %.2f). O negocio e excelente, mas negocia acima do teto conservador da tese (R$ %.2f) e nao entrega o retorno de dividendos exigido.",
+                    "Evitar aporte neste preco (R$ %,.2f). O negocio e excelente, mas negocia acima do teto conservador da tese (R$ %,.2f) e nao entrega o retorno de dividendos exigido.",
                     currentPrice.doubleValue(), m.applicableCeiling().doubleValue());
         }
 
@@ -287,7 +287,7 @@ public class ThesisEngine {
         }
 
         return String.format(PT_BR,
-                "Aprovado para aporte. Passa sem travas de risco, mantem boa rentabilidade operacional e negocia com %.1f%% de margem de seguranca abaixo do teto de R$ %.2f.",
+                "Aprovado para aporte. Passa sem travas de risco, mantem boa rentabilidade operacional e negocia com %.1f%% de margem de seguranca abaixo do teto de R$ %,.2f.",
                 m.safetyMarginPct().doubleValue(), m.applicableCeiling().doubleValue());
     }
 }
