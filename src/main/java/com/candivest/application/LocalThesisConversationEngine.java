@@ -6,6 +6,8 @@ import com.candivest.domain.config.ThesisConfig;
 import com.candivest.domain.model.AiChatResponse;
 import com.candivest.domain.model.AssetDetailResponse;
 import com.candivest.domain.model.AssetReport;
+import com.candivest.domain.model.NoticiaItem;
+import com.candivest.domain.model.NoticiasResponse;
 import com.candivest.domain.model.PortfolioSummary;
 import com.candivest.domain.model.Verdict;
 import org.springframework.stereotype.Service;
@@ -13,6 +15,10 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.Normalizer;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -32,7 +38,19 @@ public class LocalThesisConversationEngine {
 
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
     private static final String ENGINE_LABEL = "Motor Conversacional Local (Tese Java)";
+    private static final DateTimeFormatter NEWS_DATE_FMT =
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneOffset.UTC);
     private static final Pattern TICKER_REGEX = Pattern.compile("\\b([A-Z]{4}(?:3|4|5|6|11))\\b");
+    private static final Pattern ISO_DATE_REGEX = Pattern.compile("\\b(20\\d{2}-\\d{2}-\\d{2})\\b");
+    private static final Pattern BR_DATE_REGEX = Pattern.compile("\\b(\\d{2})/(\\d{2})/(20\\d{2})\\b");
+    private static final Pattern NEWS_TOPIC_REGEX = Pattern.compile("(?:sobre|acerca de)\\s+([a-z0-9\\s-]{2,32})");
+    private static final Set<String> KNOWN_GLOBAL_TICKERS = Set.of(
+            "NVDA", "AAPL", "MSFT", "GOOGL", "AMZN", "META", "TSLA", "KO", "VOO", "SCHD", "JNJ", "PG", "AMD", "NFLX"
+    );
+    private static final List<String> KNOWN_NEWS_TERMS = List.of(
+            "selic", "petroleo", "dividendos", "dividendo", "fed", "copom", "ipca", "inflacao",
+            "dolar", "ibovespa", "juros", "cripto", "bitcoin", "ouro", "bancos", "varejo"
+    );
     private static final Pattern NTNB_REGEX = Pattern.compile("(?i)(?:ntn-?b|juro\\s*real|ipca\\+?|cair\\s*para|subir\\s*para|taxa\\s*para)[^0-9]{0,20}(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%");
     private static final Pattern NTNB_EXPLICIT = Pattern.compile("(?i)(?:ntn-?b|juro\\s*real|ipca\\+?)[^0-9]{0,20}(\\d{1,2}(?:[.,]\\d{1,2})?)\\s*%?");
     private static final Pattern APORTE_REGEX = Pattern.compile("(?i)(?:aport[a-z]*|invest[a-z]*|coloc[a-z]*|com|r\\$)\\s*(?:de\\s*)?(?:r\\$\\s*)?(\\d{1,3}(?:\\.\\d{3})+(?:,\\d{1,2})?|\\d{3,7}(?:,\\d{1,2})?)");
@@ -40,6 +58,7 @@ public class LocalThesisConversationEngine {
     private final PortfolioService portfolioService;
     private final OpportunityScannerService scannerService;
     private final AllocationTargetService allocationTargetService;
+    private final NoticiasService noticiasService;
     private final ThesisConfig thesisConfig;
 
     private final Map<String, SessionMemory> sessions = new ConcurrentHashMap<>();
@@ -48,16 +67,18 @@ public class LocalThesisConversationEngine {
             PortfolioService portfolioService,
             OpportunityScannerService scannerService,
             AllocationTargetService allocationTargetService,
+            NoticiasService noticiasService,
             ThesisConfig thesisConfig
     ) {
         this.portfolioService = portfolioService;
         this.scannerService = scannerService;
         this.allocationTargetService = allocationTargetService;
+        this.noticiasService = noticiasService;
         this.thesisConfig = thesisConfig;
     }
 
     private enum Intent {
-        NONE, OPTIONS, TICKER_ANALYSIS, COMPARE, SIMULATION, PORTFOLIO_TOPIC
+        NONE, OPTIONS, TICKER_ANALYSIS, COMPARE, SIMULATION, PORTFOLIO_TOPIC, NEWS
     }
 
     private static final class SessionMemory {
@@ -123,6 +144,11 @@ public class LocalThesisConversationEngine {
                 return answerAporteRecommendation(sessionId, mem, qNorm, rawQuestion, BigDecimal.valueOf(simAporte), false);
             }
 
+            // 2.5. Perguntas sobre noticias, fatos relevantes ou motivos de alta/queda
+            if (isNewsQueryNormalized(qNorm)) {
+                return answerNews(sessionId, mem, qNorm, rawQuestion, activeTicker);
+            }
+
             // 3. Tickers explicitamente citados na frase
             List<String> explicitTickers = extractTickers(rawQuestion);
             if (explicitTickers.size() >= 2) {
@@ -166,6 +192,206 @@ public class LocalThesisConversationEngine {
             // 8. Perguntas sobre a carteira, bloqueios, vendas, dividendos, HHI, impostos ou conversa aberta (sem repetir Parecer chumbado!)
             return answerPortfolioOrOpenConversation(sessionId, mem, qNorm, rawQuestion);
         }
+    }
+
+    private AiChatResponse answerNews(
+            String sessionId,
+            SessionMemory mem,
+            String qNorm,
+            String rawQuestion,
+            String activeTicker
+    ) {
+        String date = extractNewsDate(rawQuestion);
+        String period = date.isBlank() ? detectNewsPeriod(qNorm) : "TODOS";
+        String scope = detectNewsScope(qNorm);
+        String ticker = extractNewsTicker(rawQuestion, qNorm, activeTicker, scope);
+        String query = ticker.isBlank() ? extractNewsTopic(qNorm) : "";
+        boolean forceRefresh = qNorm.contains("ao vivo") || qNorm.contains("rss") || qNorm.contains("atualiz");
+
+        NoticiasResponse resp = noticiasService.buscarNoticias(
+                NoticiasService.NewsFilter.of(query, ticker, scope, period, date, forceRefresh, 6)
+        );
+        List<String> toolsUsed = new ArrayList<>();
+        toolsUsed.add("get_market_news");
+
+        if (resp.noticias().isEmpty()) {
+            String filterSummary = describeNewsFilter(ticker, query, scope, period, date);
+            String emptyMsg = String.format(PT_BR,
+                    "Nao encontrei noticias no filtro **%s** agora.\n\nPosso **ampliar o periodo** (ex.: ultimos 7 ou 30 dias) ou **buscar via RSS ao vivo** — basta me pedir (ex.: *\"buscar noticias ao vivo sobre %s\"*).",
+                    filterSummary,
+                    !ticker.isBlank() ? ticker : (!query.isBlank() ? query : "o mercado")
+            );
+            String ctx = ticker.isBlank() ? "NOTICIAS" : ticker;
+            return finalizeReply(sessionId, mem, Intent.NEWS, emptyMsg, ctx, toolsUsed, rawQuestion);
+        }
+
+        StringBuilder sb = new StringBuilder();
+        sb.append(String.format(PT_BR, "Principais noticias encontradas (**%s**):\n\n",
+                describeNewsFilter(ticker, query, scope, period, date)));
+        for (NoticiaItem item : resp.noticias()) {
+            sb.append(formatNewsBullet(item)).append("\n");
+        }
+
+        String thesisLink = buildNewsThesisConnection(ticker, scope, toolsUsed);
+        if (!thesisLink.isBlank()) {
+            sb.append("\n").append(thesisLink);
+        }
+
+        if (!ticker.isBlank()) {
+            mem.lastTickers = new ArrayList<>(List.of(ticker));
+        }
+        String ctx = ticker.isBlank() ? "NOTICIAS" : ticker;
+        return finalizeReply(sessionId, mem, Intent.NEWS, sb.toString().trim(), ctx, toolsUsed, rawQuestion);
+    }
+
+    private String buildNewsThesisConnection(String ticker, String scope, List<String> toolsUsed) {
+        if (!ticker.isBlank()) {
+            Optional<AssetDetailResponse> opt = portfolioService.getAssetDetail(ticker);
+            if (opt.isPresent()) {
+                toolsUsed.add("evaluate_b3_ticker");
+                AssetDetailResponse a = opt.get();
+                var ev = a.evaluation();
+                return String.format(PT_BR,
+                        "**Conexao com a tese (%s):** cotacao atual **R$ %.2f**, veredito **%s** (Score **%d/100**, teto **R$ %.2f**, DY **%.2f%%**). Use a noticia como contexto qualitativo sem perder a disciplina de margem de seguranca.",
+                        a.ticker(), a.currentPrice().doubleValue(), ev.verdict(), ev.candivestScore(),
+                        ev.applicableCeiling().doubleValue(), a.dividendYield12mPct().doubleValue());
+            }
+            return "";
+        }
+        if ("CARTEIRA".equals(scope)) {
+            PortfolioSummary p = portfolioService.getConsolidatedPortfolio(null);
+            if (!p.assets().isEmpty()) {
+                toolsUsed.add("get_portfolio_thesis_overview");
+                long buys = p.assets().stream().filter(a -> a.evaluation().verdict() == Verdict.COMPRAR).count();
+                return String.format(PT_BR,
+                        "**Conexao com sua carteira:** hoje voce tem **%d ativo(s) em COMPRAR** (DY medio **%.2f%%** vs NTN-B **%.2f%%**). Avalie se algum fato relevante altera fundamentos antes de aportar.",
+                        buys, p.portfolioDividendYieldPct().doubleValue(), p.ntnbRealRatePct());
+            }
+        }
+        return "";
+    }
+
+    private static String formatNewsBullet(NoticiaItem item) {
+        String dateLabel = formatNewsDate(item.publicadoEm());
+        String fonte = (item.fonte() == null || item.fonte().isBlank()) ? "Fonte nao informada" : item.fonte();
+        return String.format(PT_BR, "• **%s** — *%s* (%s)", item.titulo(), fonte, dateLabel);
+    }
+
+    private static String formatNewsDate(String iso) {
+        if (iso == null || iso.isBlank()) {
+            return "data indisponivel";
+        }
+        try {
+            return NEWS_DATE_FMT.format(Instant.parse(iso));
+        } catch (DateTimeParseException e) {
+            return iso;
+        }
+    }
+
+    private static String describeNewsFilter(String ticker, String query, String scope, String period, String date) {
+        List<String> parts = new ArrayList<>();
+        if (!ticker.isBlank()) {
+            parts.add("Ativo " + ticker);
+        } else if (!query.isBlank()) {
+            parts.add("Tema \"" + query + "\"");
+        }
+        if (!"TODOS".equals(scope)) {
+            parts.add("Escopo " + scope);
+        }
+        if (!date.isBlank()) {
+            parts.add("Data " + date);
+        } else if (!"TODOS".equals(period)) {
+            parts.add("Periodo " + period);
+        }
+        return parts.isEmpty() ? "Mercado geral" : String.join(" · ", parts);
+    }
+
+    private static String extractNewsDate(String rawQuestion) {
+        if (rawQuestion == null) {
+            return "";
+        }
+        Matcher iso = ISO_DATE_REGEX.matcher(rawQuestion);
+        if (iso.find()) {
+            return iso.group(1);
+        }
+        Matcher br = BR_DATE_REGEX.matcher(rawQuestion);
+        if (br.find()) {
+            return br.group(3) + "-" + br.group(2) + "-" + br.group(1);
+        }
+        return "";
+    }
+
+    private static String detectNewsPeriod(String qNorm) {
+        if (qNorm.contains("hoje") || qNorm.contains("agora")) {
+            return "HOJE";
+        }
+        if (qNorm.contains("24h") || qNorm.contains("24 horas") || qNorm.contains("ontem")) {
+            return "24H";
+        }
+        if (qNorm.contains("7d") || qNorm.contains("7 dias") || qNorm.contains("semana")) {
+            return "7D";
+        }
+        if (qNorm.contains("30d") || qNorm.contains("30 dias") || qNorm.contains("mes")) {
+            return "30D";
+        }
+        return "TODOS";
+    }
+
+    private static String detectNewsScope(String qNorm) {
+        if (qNorm.contains("carteira") || qNorm.contains("meus ativos")) {
+            return "CARTEIRA";
+        }
+        if (qNorm.contains("global") || qNorm.contains("wall street") || qNorm.contains("eua")
+                || qNorm.contains("exterior") || qNorm.contains("nasdaq")) {
+            return "GLOBAL";
+        }
+        if (qNorm.contains("macro") || qNorm.contains("selic") || qNorm.contains("copom")
+                || qNorm.contains("ipca") || qNorm.contains("inflacao") || qNorm.contains("fed")) {
+            return "MACRO";
+        }
+        if (qNorm.contains("b3") || qNorm.contains("ibovespa") || qNorm.contains("bolsa brasileira")) {
+            return "B3";
+        }
+        return "TODOS";
+    }
+
+    private static String extractNewsTicker(String rawQuestion, String qNorm, String activeTicker, String scope) {
+        List<String> b3Tickers = extractTickers(rawQuestion);
+        if (!b3Tickers.isEmpty()) {
+            return b3Tickers.get(0);
+        }
+        String upper = (rawQuestion == null ? "" : rawQuestion).toUpperCase(Locale.ROOT);
+        for (String token : upper.split("[^A-Z0-9]+")) {
+            if (KNOWN_GLOBAL_TICKERS.contains(token)) {
+                return token;
+            }
+        }
+        boolean contextualAssetRef = activeTicker != null
+                && "TODOS".equals(scope)
+                && !qNorm.contains("mercado")
+                && (qNorm.contains("esse ativo") || qNorm.contains("este ativo") || qNorm.contains("desse papel")
+                        || qNorm.contains("por que caiu") || qNorm.contains("pq caiu")
+                        || qNorm.contains("por que subiu") || qNorm.contains("pq subiu"));
+        return contextualAssetRef ? activeTicker : "";
+    }
+
+    private static String extractNewsTopic(String qNorm) {
+        for (String term : KNOWN_NEWS_TERMS) {
+            if (qNorm.contains(term)) {
+                return term;
+            }
+        }
+        Matcher m = NEWS_TOPIC_REGEX.matcher(qNorm);
+        if (m.find()) {
+            String candidate = m.group(1)
+                    .replaceAll("\\b(hoje|ontem|agora|mercado|carteira|semana|mes|ultimos|dias|ao vivo|rss)\\b", " ")
+                    .replaceAll("\\s+", " ")
+                    .trim();
+            if (candidate.length() >= 3) {
+                return candidate;
+            }
+        }
+        return "";
     }
 
     private AiChatResponse answerGreeting(String sessionId, SessionMemory mem, String rawQuestion) {
@@ -627,6 +853,21 @@ public class LocalThesisConversationEngine {
     public static boolean isBroadOpportunityQuery(String rawQuestion) {
         String qNorm = normalize(rawQuestion);
         return isAskingForRecommendations(qNorm) || isAskingForOtherOptions(qNorm);
+    }
+
+    public static boolean isNewsQuery(String rawQuestion) {
+        return isNewsQueryNormalized(normalize(rawQuestion));
+    }
+
+    private static boolean isNewsQueryNormalized(String q) {
+        return q.contains("noticia") || q.contains("novidade") || q.contains("fato relevante")
+                || q.contains("fatos relevantes") || q.contains("manchete")
+                || q.contains("por que caiu") || q.contains("pq caiu")
+                || q.contains("por que subiu") || q.contains("pq subiu")
+                || q.contains("motivo da queda") || q.contains("motivo da alta")
+                || q.contains("o que aconteceu") || q.contains("o que houve")
+                || q.contains("ultimas do mercado") || q.contains("resumo do mercado")
+                || q.contains("rss");
     }
 
     private static boolean isAskingForRecommendations(String q) {

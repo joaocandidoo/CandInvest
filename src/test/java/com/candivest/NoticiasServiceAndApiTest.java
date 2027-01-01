@@ -1,7 +1,10 @@
 package com.candivest;
 
+import com.candivest.application.AiCopilotService;
 import com.candivest.application.AuthService;
 import com.candivest.application.NoticiasService;
+import com.candivest.domain.model.AiChatRequest;
+import com.candivest.domain.model.AiChatResponse;
 import com.candivest.domain.model.NoticiaItem;
 import com.candivest.domain.model.NoticiasResponse;
 import com.candivest.infrastructure.persistence.DatabaseMigrationService;
@@ -9,6 +12,7 @@ import com.candivest.infrastructure.persistence.FundamentalRepository;
 import com.candivest.infrastructure.persistence.MarketCatalogRepository;
 import com.candivest.infrastructure.persistence.NoticiasCacheRepository;
 import jakarta.servlet.http.Cookie;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -24,6 +28,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -56,6 +61,14 @@ class NoticiasServiceAndApiTest {
 
     @Autowired
     private FundamentalRepository fundamentalRepository;
+
+    @Autowired
+    private AiCopilotService aiCopilotService;
+
+    @BeforeEach
+    void limparNoticiasCache() {
+        jdbcTemplate.update("DELETE FROM noticias_cache");
+    }
 
     private Cookie loginDemoUser() throws Exception {
         String payload = String.format(
@@ -218,5 +231,143 @@ class NoticiasServiceAndApiTest {
         assertThat(petrResp.chave()).isEqualTo("PETR4");
         assertThat(petrResp.noticias()).hasSize(1);
         assertThat(petrResp.noticias().get(0).titulo()).contains("Petrobras");
+    }
+
+    @Test
+    void deveFiltrarPorDataPeriodoEscopoTermoLivreEBuscarRssSobDemandaSemDuplicarUrls() throws Exception {
+        jdbcTemplate.update("DELETE FROM noticias_cache");
+        Instant now = Instant.parse("2026-12-31T15:00:00Z");
+
+        // Popula cache com datas distintas (HOJE, 5 dias, 20 dias) e escopos (B3, GLOBAL, MACRO)
+        cacheRepository.saveWithoutDuplicateUrls("PETR4", List.of(
+                new NoticiaItem("PETR4", "Petrobras aprova dividendo recorde na B3", "InfoMoney",
+                        "https://exemplo.com/petr-hoje", "Dividendos PETR4", "2026-12-31T12:00:00Z", now.toString())
+        ), now.minus(NoticiasService.RETENTION_DAYS));
+        cacheRepository.saveWithoutDuplicateUrls("NVDA", List.of(
+                new NoticiaItem("NVDA", "Nvidia dispara em Wall Street com chips de IA", "Bloomberg",
+                        "https://exemplo.com/nvda-5d", "Mercado global EUA", "2026-12-26T10:00:00Z", now.toString())
+        ), now.minus(NoticiasService.RETENTION_DAYS));
+        cacheRepository.saveWithoutDuplicateUrls(NoticiasService.CHAVE_MACRO, List.of(
+                new NoticiaItem(NoticiasService.CHAVE_MACRO, "Copom mantem Selic e sinaliza cautela fiscal", "Valor Economico",
+                        "https://exemplo.com/selic-20d", "Juros e inflacao", "2026-12-11T09:00:00Z", now.toString())
+        ), now.minus(NoticiasService.RETENTION_DAYS));
+
+        String petroleoXml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <rss version="2.0"><channel>
+                  <item>
+                    <title>Petroleo Brent avanca 3% apos decisao da OPEP - Reuters</title>
+                    <link>https://exemplo.com/petroleo-rss-1</link>
+                    <pubDate>Thu, 31 Dec 2026 14:00:00 GMT</pubDate>
+                    <source>Reuters</source>
+                  </item>
+                  <item>
+                    <title>Petroleo Brent avanca 3% apos decisao da OPEP - Reuters</title>
+                    <link>https://exemplo.com/petroleo-rss-1</link>
+                    <pubDate>Thu, 31 Dec 2026 13:55:00 GMT</pubDate>
+                    <source>Reuters</source>
+                  </item>
+                </channel></rss>
+                """;
+
+        AtomicInteger rssCalls = new AtomicInteger(0);
+        NoticiasService service = new NoticiasService(
+                cacheRepository, catalogRepository, fundamentalRepository, true,
+                Clock.fixed(now, ZoneOffset.UTC),
+                url -> {
+                    rssCalls.incrementAndGet();
+                    if (url.toLowerCase().contains("petroleo")) {
+                        return Optional.of(petroleoXml);
+                    }
+                    return Optional.empty();
+                },
+                () -> Set.of("PETR4", "MXRF11")
+        );
+
+        // Filtro por periodo HOJE
+        NoticiasResponse hoje = service.buscarNoticias(NoticiasService.NewsFilter.of(null, null, "TODOS", "HOJE", null, false, 10));
+        assertThat(hoje.noticias()).extracting(NoticiaItem::titulo)
+                .anyMatch(t -> t.contains("Petrobras"))
+                .noneMatch(t -> t.contains("Copom"));
+
+        // Filtro por periodo 7D vs 30D
+        NoticiasResponse d7 = service.buscarNoticias(NoticiasService.NewsFilter.of(null, null, "TODOS", "7D", null, false, 10));
+        assertThat(d7.noticias()).extracting(NoticiaItem::titulo)
+                .anyMatch(t -> t.contains("Nvidia"))
+                .noneMatch(t -> t.contains("Copom"));
+
+        NoticiasResponse d30 = service.buscarNoticias(NoticiasService.NewsFilter.of(null, null, "MACRO", "30D", null, false, 10));
+        assertThat(d30.noticias()).extracting(NoticiaItem::titulo)
+                .anyMatch(t -> t.contains("Copom"));
+
+        // Filtro por data exata YYYY-MM-DD
+        NoticiasResponse exactDate = service.buscarNoticias(NoticiasService.NewsFilter.of(null, null, "TODOS", "TODOS", "2026-12-26", false, 10));
+        assertThat(exactDate.noticias()).hasSize(1);
+        assertThat(exactDate.noticias().get(0).titulo()).contains("Nvidia");
+
+        // Filtro por escopo CARTEIRA (apenas ativos do usuario)
+        NoticiasResponse carteira = service.buscarNoticias(NoticiasService.NewsFilter.of(null, null, "CARTEIRA", "TODOS", null, false, 10));
+        assertThat(carteira.noticias()).extracting(NoticiaItem::chave).containsOnly("PETR4");
+
+        // Busca sob demanda via RSS para termo livre sem duplicar URL no SQLite
+        int callsBefore = rssCalls.get();
+        NoticiasResponse petroleo = service.buscarNoticias(NoticiasService.NewsFilter.of("petroleo", null, "TODOS", "HOJE", null, false, 10));
+        assertThat(rssCalls.get()).isGreaterThan(callsBefore);
+        assertThat(petroleo.noticias()).hasSize(1);
+        assertThat(petroleo.noticias().get(0).fonte()).isEqualTo("Reuters");
+
+        // Repete com forceRefresh=true e confirma zero duplicacao de URL no SQLite
+        service.buscarNoticias(NoticiasService.NewsFilter.of("petroleo", null, "TODOS", "HOJE", null, true, 10));
+        Integer urlCount = jdbcTemplate.queryForObject(
+                "SELECT COUNT(*) FROM noticias_cache WHERE url = 'https://exemplo.com/petroleo-rss-1'",
+                Integer.class
+        );
+        assertThat(urlCount).isEqualTo(1);
+
+        // Valida endpoint REST /api/news com filtros combinaveis
+        Cookie session = loginDemoUser();
+        mockMvc.perform(get("/api/news")
+                        .param("date", "2026-12-26")
+                        .param("scope", "GLOBAL")
+                        .cookie(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.noticias[0].titulo").value("Nvidia dispara em Wall Street com chips de IA"));
+    }
+
+    @Test
+    void deveIntegrarZeIaComFerramentaDeNoticiasCitandoTituloFonteDataETransparenciaQuandoVazio() {
+        jdbcTemplate.update("DELETE FROM noticias_cache");
+        Instant now = Instant.now();
+        cacheRepository.saveWithoutDuplicateUrls("PETR4", List.of(
+                new NoticiaItem(
+                        "PETR4",
+                        "Petrobras (PETR4) confirma pagamento de dividendos bilionarios",
+                        "Valor Economico",
+                        "https://exemplo.com/petr4-ze-ia",
+                        "Fato relevante sobre proventos.",
+                        "2026-12-31T14:30:00Z",
+                        now.toString()
+                )
+        ), now.minus(NoticiasService.RETENTION_DAYS));
+
+        // 1. Pergunta de noticias sobre PETR4 aciona get_market_news e cita titulo, fonte e data
+        AiChatResponse resp = aiCopilotService.chat(
+                new AiChatRequest("Quais as noticias sobre PETR4 em 2026-12-31?", "PETR4", null, "sess-news-1")
+        );
+        assertThat(resp.toolsUsed()).contains("get_market_news");
+        assertThat(resp.answer())
+                .contains("Petrobras (PETR4) confirma pagamento de dividendos bilionarios")
+                .contains("Valor Economico")
+                .contains("31/12/2026");
+
+        // 2. Quando nao ha noticia no filtro pedido, avisa com transparencia e oferece ampliar periodo/RSS
+        AiChatResponse emptyResp = aiCopilotService.chat(
+                new AiChatRequest("Quais as noticias sobre PETR4 em 2025-01-01?", "PETR4", null, "sess-news-2")
+        );
+        assertThat(emptyResp.toolsUsed()).contains("get_market_news");
+        assertThat(emptyResp.answer())
+                .containsIgnoringCase("Nao encontrei noticias")
+                .containsIgnoringCase("ampliar o periodo")
+                .containsIgnoringCase("RSS");
     }
 }

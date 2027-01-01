@@ -7,6 +7,8 @@ import com.candivest.domain.model.AiChatResponse;
 import com.candivest.domain.model.AiExplainResponse;
 import com.candivest.domain.model.AssetDetailResponse;
 import com.candivest.domain.model.AssetReport;
+import com.candivest.domain.model.NoticiaItem;
+import com.candivest.domain.model.NoticiasResponse;
 import com.candivest.domain.model.PortfolioSummary;
 import com.candivest.domain.model.Verdict;
 import com.candivest.infrastructure.ai.AiCacheRepository;
@@ -23,6 +25,9 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -39,11 +44,14 @@ public class AiCopilotService {
 
     private static final Logger log = LoggerFactory.getLogger(AiCopilotService.class);
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
+    private static final DateTimeFormatter NEWS_DATE_FMT =
+            DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm").withZone(ZoneOffset.UTC);
 
     private final PortfolioService portfolioService;
     private final OpportunityScannerService opportunityScannerService;
     private final MarketCatalogService marketCatalogService;
     private final AllocationTargetService allocationTargetService;
+    private final NoticiasService noticiasService;
     private final LocalThesisConversationEngine localConversationEngine;
     private final PrivacySanitizer privacySanitizer;
     private final GeminiApiClient geminiApiClient;
@@ -58,6 +66,7 @@ public class AiCopilotService {
             OpportunityScannerService opportunityScannerService,
             MarketCatalogService marketCatalogService,
             AllocationTargetService allocationTargetService,
+            NoticiasService noticiasService,
             LocalThesisConversationEngine localConversationEngine,
             PrivacySanitizer privacySanitizer,
             GeminiApiClient geminiApiClient,
@@ -71,6 +80,7 @@ public class AiCopilotService {
         this.opportunityScannerService = opportunityScannerService;
         this.marketCatalogService = marketCatalogService;
         this.allocationTargetService = allocationTargetService;
+        this.noticiasService = noticiasService;
         this.localConversationEngine = localConversationEngine;
         this.privacySanitizer = privacySanitizer;
         this.geminiApiClient = geminiApiClient;
@@ -186,8 +196,12 @@ public class AiCopilotService {
         if ((previousInteractionId == null || previousInteractionId.isBlank()) && !recentContext.isBlank()) {
             sb.append("[Contexto recente desta conversa:\n").append(recentContext).append("\n]\n");
         }
+        boolean isNewsRequest = LocalThesisConversationEngine.isNewsQuery(question);
         boolean isBroadSearch = LocalThesisConversationEngine.isBroadOpportunityQuery(question)
                 && (activeTicker == null || !question.toUpperCase(Locale.ROOT).contains(activeTicker));
+        if (isNewsRequest) {
+            sb.append("[Intencao: consulta de noticias reais; chame obrigatoriamente get_market_news e cite titulo, fonte e data] ");
+        }
         if (activeTicker != null && !isBroadSearch) {
             sb.append("[Ativo aberto na tela: ").append(activeTicker).append("] ");
         } else if (isBroadSearch) {
@@ -277,7 +291,7 @@ public class AiCopilotService {
         ));
     }
 
-    private String executeJavaTool(String toolName, JsonNode args) {
+    String executeJavaTool(String toolName, JsonNode args) {
         try {
             return switch (toolName) {
                 case "get_portfolio_thesis_overview" -> {
@@ -319,6 +333,7 @@ public class AiCopilotService {
                 case "get_opportunities_now" -> objectMapper.writeValueAsString(opportunityScannerService.scanNow());
                 case "search_market_catalog" -> handleSearchCatalogTool(args);
                 case "explore_b3_alternatives" -> handleExploreAlternativesTool(args);
+                case "get_market_news" -> handleGetMarketNewsTool(args);
                 default -> "{\"error\":\"Ferramenta desconhecida\"}";
             };
         } catch (JsonProcessingException | RuntimeException e) {
@@ -388,6 +403,57 @@ public class AiCopilotService {
                 .limit(8)
                 .toList();
         return objectMapper.writeValueAsString(filtered);
+    }
+
+    private String handleGetMarketNewsTool(JsonNode args) throws JsonProcessingException {
+        String ticker = args.path("ticker").asText("");
+        String query = args.path("query").asText("");
+        String scope = args.path("scope").asText("TODOS");
+        String period = args.path("period").asText("TODOS");
+        String date = args.path("date").asText("");
+        boolean forceRefresh = args.path("force_refresh").asBoolean(false);
+        int limit = args.hasNonNull("limit") ? args.get("limit").asInt(8) : 8;
+
+        NoticiasResponse resp = noticiasService.buscarNoticias(
+                NoticiasService.NewsFilter.of(query, ticker, scope, period, date, forceRefresh, limit)
+        );
+        List<Map<String, String>> items = resp.noticias().stream()
+                .map(AiCopilotService::toNewsToolItem)
+                .toList();
+
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("chave", resp.chave());
+        payload.put("doCache", resp.doCache());
+        payload.put("atualizadaEm", resp.atualizadaEm());
+        payload.put("total", items.size());
+        payload.put("noticias", items);
+        if (items.isEmpty()) {
+            payload.put("orientacao", "Nenhuma noticia encontrada para este filtro; avise com transparencia e ofereca ampliar o periodo ou buscar via RSS ao vivo (force_refresh=true).");
+        }
+        return objectMapper.writeValueAsString(payload);
+    }
+
+    private static Map<String, String> toNewsToolItem(NoticiaItem item) {
+        Map<String, String> map = new LinkedHashMap<>();
+        map.put("titulo", item.titulo());
+        map.put("fonte", item.fonte());
+        map.put("data", formatNewsDate(item.publicadoEm()));
+        map.put("publicadoEm", item.publicadoEm());
+        map.put("resumo", item.resumo());
+        map.put("url", item.url());
+        map.put("chave", item.chave());
+        return map;
+    }
+
+    private static String formatNewsDate(String iso) {
+        if (iso == null || iso.isBlank()) {
+            return "data indisponivel";
+        }
+        try {
+            return NEWS_DATE_FMT.format(Instant.parse(iso));
+        } catch (DateTimeParseException e) {
+            return iso;
+        }
     }
 
     private Map<String, Object> buildSimulationMap(PortfolioSummary sim) {
@@ -519,6 +585,23 @@ public class AiCopilotService {
                                         "exclude_tickers", Map.of("type", "array", "items", Map.of("type", "string"), "description", "Tickers ja mostrados na conversa para nao repetir"),
                                         "asset_class", Map.of("type", "string", "enum", List.of("ALL", "ACAO", "FII"), "description", "Filtro por classe de ativo"),
                                         "outside_portfolio_only", Map.of("type", "boolean", "description", "Se verdadeiro, traz apenas ativos fora da carteira atual")
+                                )
+                        )
+                ),
+                Map.of(
+                        "type", "function",
+                        "name", "get_market_news",
+                        "description", "Busca noticias reais de mercado financeiro, fatos relevantes, novidades da carteira ou de ativos especificos no cache SQLite e via RSS sob demanda.",
+                        "parameters", Map.of(
+                                "type", "object",
+                                "properties", Map.of(
+                                        "ticker", Map.of("type", "string", "description", "Codigo do ativo, ex: PETR4, MXRF11, NVDA"),
+                                        "query", Map.of("type", "string", "description", "Termo livre de busca, ex: Selic, petroleo, dividendos, Fed"),
+                                        "scope", Map.of("type", "string", "enum", List.of("TODOS", "CARTEIRA", "B3", "GLOBAL", "MACRO"), "description", "Escopo das noticias"),
+                                        "period", Map.of("type", "string", "enum", List.of("HOJE", "24H", "7D", "30D", "TODOS"), "description", "Janela temporal das noticias"),
+                                        "date", Map.of("type", "string", "description", "Data exata no formato YYYY-MM-DD"),
+                                        "force_refresh", Map.of("type", "boolean", "description", "Se verdadeiro, consulta o feed RSS ao vivo ignorando TTL de cache"),
+                                        "limit", Map.of("type", "integer", "description", "Quantidade maxima de noticias (padrao 8)")
                                 )
                         )
                 )

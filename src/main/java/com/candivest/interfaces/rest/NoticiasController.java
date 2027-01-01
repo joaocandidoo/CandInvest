@@ -19,6 +19,24 @@ public class NoticiasController {
         this.noticiasService = noticiasService;
     }
 
+    @GetMapping({"/news", "/noticias"})
+    public ResponseEntity<NoticiasResponse> getNews(
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String ticker,
+            @RequestParam(required = false) String scope,
+            @RequestParam(required = false) String category,
+            @RequestParam(required = false, defaultValue = "TODOS") String period,
+            @RequestParam(required = false) String date,
+            @RequestParam(defaultValue = "false") boolean forcar,
+            @RequestParam(defaultValue = "20") int limit
+    ) {
+        String effectiveScope = (scope != null && !scope.isBlank()) ? scope : category;
+        NoticiasService.NewsFilter filter = NoticiasService.NewsFilter.of(
+                q, ticker, effectiveScope, period, date, forcar, limit
+        );
+        return ResponseEntity.ok(noticiasService.buscarNoticias(filter));
+    }
+
     @GetMapping("/noticias/mercado")
     public ResponseEntity<NoticiasResponse> getNoticiasMercado(
             @RequestParam(defaultValue = "false") boolean forcar
