@@ -306,7 +306,21 @@
             </div>
 
             <!-- Container pronto para secao full-width abaixo da linha dupla -->
-            <div id="overview-bottom-slot" class="overview-bottom-slot"></div>
+            <div id="overview-bottom-slot" class="overview-bottom-slot">
+              <section class="card news-section" id="market-news-section" aria-label="Notícias do Mercado">
+                <div class="section-head news-head">
+                  <div>
+                    <h2 class="card-title">Notícias do Mercado</h2>
+                    <span class="section-hint" id="market-news-meta">Destaques de mercado financeiro, Ibovespa, B3, Selic e Wall Street</span>
+                  </div>
+                  <div class="news-actions">
+                    <span class="news-updated-label tabular" id="market-news-updated"></span>
+                    <button type="button" class="ghost-btn news-refresh-btn" id="btn-refresh-market-news">↻ Atualizar</button>
+                  </div>
+                </div>
+                <div class="news-grid" id="market-news-grid"></div>
+              </section>
+            </div>
           </section>
 
           <!-- =============================================================
@@ -1534,6 +1548,17 @@
     </div>
   </div>
 
+  <script src="/js/utils.js"></script>
+  <script src="/js/api.js"></script>
+  <script src="/js/dropdowns.js"></script>
+  <script src="/js/charts.js"></script>
+  <script src="/js/noticias.js"></script>
+  <script src="/js/carteira.js"></script>
+  <script src="/js/oportunidades.js"></script>
+  <script src="/js/global.js"></script>
+  <script src="/js/modais-ativos.js"></script>
+  <script src="/js/ativo-detalhe.js"></script>
+  <script src="/js/ze-ia.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

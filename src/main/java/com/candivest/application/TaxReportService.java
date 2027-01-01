@@ -10,6 +10,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -161,7 +162,7 @@ public class TaxReportService {
         }
         try {
             return YearMonth.parse(raw.trim());
-        } catch (Exception e) {
+        } catch (DateTimeParseException e) {
             throw new IllegalArgumentException("Parametro mes invalido: " + raw + " (use YYYY-MM).");
         }
     }

@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -25,7 +26,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Set;
-import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 @Service
@@ -217,7 +217,7 @@ public class PortfolioAnalyticsService {
         HistoryPeriod hp;
         try {
             hp = HistoryPeriod.parse(periodoParam);
-        } catch (Exception e) {
+        } catch (IllegalArgumentException e) {
             hp = HistoryPeriod.A1;
         }
         String moeda = fxRateService.normalizeCurrency(moedaParam);
@@ -258,7 +258,7 @@ public class PortfolioAnalyticsService {
                 LocalDate payDate;
                 try {
                     payDate = LocalDate.parse(d.date());
-                } catch (Exception e) {
+                } catch (DateTimeParseException e) {
                     continue;
                 }
                 BigDecimal qtyOnDate = quantityHeldOn(trades, pos.ticker(), payDate);
@@ -295,22 +295,7 @@ public class PortfolioAnalyticsService {
 
             // Projecao de proximos proventos (3 meses) com base no dividendo medio e cadencia do ativo
             if (annualDiv > 0) {
-                boolean monthly = pos.assetType().isFii() || Set.of("O", "STAG", "MAIN", "JEPI").contains(pos.ticker());
-                int payoutsPerYear = monthly ? 12 : 4;
-                int stepMonths = 12 / payoutsPerYear;
-                BigDecimal estUnit = fxRateService.convertExact(
-                        BigDecimal.valueOf(annualDiv / payoutsPerYear), assetMoeda, moeda, usdBrl, 4
-                );
-                BigDecimal estTotal = estUnit.multiply(pos.quantity()).setScale(2, RoundingMode.HALF_UP);
-                LocalDate nextDate = today.plusMonths(1).withDayOfMonth(Math.min(15, today.plusMonths(1).lengthOfMonth()));
-                int count = monthly ? 3 : 1;
-                for (int i = 0; i < count; i++) {
-                    LocalDate projDate = nextDate.plusMonths((long) i * stepMonths);
-                    proximos.add(new DividendAgendaItem(
-                            pos.ticker(), name, moeda, projDate.toString(),
-                            pos.quantity(), estUnit, estTotal, "ESTIMADO"
-                    ));
-                }
+                appendProjectedDividends(proximos, pos, name, assetMoeda, moeda, usdBrl, annualDiv, today);
             }
 
             BigDecimal yocPct = costConverted.compareTo(BigDecimal.ZERO) > 0
@@ -342,6 +327,34 @@ public class PortfolioAnalyticsService {
                 moeda, usdBrl, total12mScaled, mediaMensal, yocCarteira,
                 proximos, historico, porAtivo
         );
+    }
+
+    private void appendProjectedDividends(
+            List<DividendAgendaItem> proximos,
+            PortfolioPosition pos,
+            String name,
+            String assetMoeda,
+            String moeda,
+            BigDecimal usdBrl,
+            double annualDiv,
+            LocalDate today
+    ) {
+        boolean monthly = pos.assetType().isFii() || Set.of("O", "STAG", "MAIN", "JEPI").contains(pos.ticker());
+        int payoutsPerYear = monthly ? 12 : 4;
+        int stepMonths = 12 / payoutsPerYear;
+        BigDecimal estUnit = fxRateService.convertExact(
+                BigDecimal.valueOf(annualDiv / payoutsPerYear), assetMoeda, moeda, usdBrl, 4
+        );
+        BigDecimal estTotal = estUnit.multiply(pos.quantity()).setScale(2, RoundingMode.HALF_UP);
+        LocalDate nextDate = today.plusMonths(1).withDayOfMonth(Math.min(15, today.plusMonths(1).lengthOfMonth()));
+        int count = monthly ? 3 : 1;
+        for (int i = 0; i < count; i++) {
+            LocalDate projDate = nextDate.plusMonths((long) i * stepMonths);
+            proximos.add(new DividendAgendaItem(
+                    pos.ticker(), name, moeda, projDate.toString(),
+                    pos.quantity(), estUnit, estTotal, "ESTIMADO"
+            ));
+        }
     }
 
     private static List<LocalDate> buildDateGrid(LocalDate start, LocalDate end, HistoryPeriod hp) {

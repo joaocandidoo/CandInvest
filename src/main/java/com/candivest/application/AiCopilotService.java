@@ -1,6 +1,5 @@
 package com.candivest.application;
 
-import com.candivest.application.OpportunityScannerService.RadarCandidate;
 import com.candivest.domain.config.AiProperties;
 import com.candivest.domain.config.ThesisConfig;
 import com.candivest.domain.model.AiChatRequest;
@@ -14,8 +13,11 @@ import com.candivest.infrastructure.ai.AiCacheRepository;
 import com.candivest.infrastructure.ai.GeminiApiClient;
 import com.candivest.infrastructure.ai.RuntimeAiConfigService;
 import com.candivest.infrastructure.security.UserContextHolder;
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
@@ -35,6 +37,7 @@ import java.util.stream.Collectors;
 @Service
 public class AiCopilotService {
 
+    private static final Logger log = LoggerFactory.getLogger(AiCopilotService.class);
     private static final Locale PT_BR = Locale.forLanguageTag("pt-BR");
 
     private final PortfolioService portfolioService;
@@ -115,7 +118,8 @@ public class AiCopilotService {
                     return new AiExplainResponse(text, activeModel, false, Instant.now().toString());
                 }
             }
-        } catch (Exception ignored) {
+        } catch (JsonProcessingException | RuntimeException e) {
+            log.warn("Falha ao gerar parecer executivo via Gemini; usando fallback deterministico: {}", e.getMessage());
         }
 
         return new AiExplainResponse(
@@ -311,68 +315,79 @@ public class AiCopilotService {
                     PortfolioSummary sim = portfolioService.simulateScenario(ntnbPct, aporte, bazinPct);
                     yield objectMapper.writeValueAsString(buildSimulationMap(sim));
                 }
-                case "sugerir_aporte" -> {
-                    BigDecimal valor = args.hasNonNull("valor")
-                            ? BigDecimal.valueOf(args.get("valor").asDouble())
-                            : BigDecimal.valueOf(thesisConfig.macro().aporteMensalPadrao());
-                    List<String> tipos = new ArrayList<>();
-                    JsonNode tiposNode = args.path("tipos_ativo");
-                    if (tiposNode.isArray()) {
-                        tiposNode.forEach(n -> tipos.add(n.asText("").trim().toUpperCase(Locale.ROOT)));
-                    }
-                    int qtd = args.hasNonNull("qtd_opcoes") ? args.get("qtd_opcoes").asInt(5) : 5;
-                    String ordenarPor = args.path("ordenar_por").asText("SCORE");
-                    String modoAlocacao = args.path("modo_alocacao").asText("TESE_AUTO");
-                    boolean incluirFora = !args.has("incluir_fora_da_carteira") || args.path("incluir_fora_da_carteira").asBoolean(true);
-                    yield objectMapper.writeValueAsString(opportunityScannerService.sugerirAporte(
-                            valor, tipos.isEmpty() ? List.of("TODOS") : tipos, qtd, ordenarPor, true, incluirFora, modoAlocacao, "BRL"));
-                }
+                case "sugerir_aporte" -> handleSugerirAporteTool(args);
                 case "get_opportunities_now" -> objectMapper.writeValueAsString(opportunityScannerService.scanNow());
-                case "search_market_catalog" -> {
-                    List<String> tipos = new ArrayList<>();
-                    JsonNode tn = args.path("tipos_ativo");
-                    if (tn.isArray()) tn.forEach(n -> tipos.add(n.asText("")));
-                    List<String> vereditos = new ArrayList<>();
-                    JsonNode vn = args.path("vereditos");
-                    if (vn.isArray()) vn.forEach(n -> vereditos.add(n.asText("")));
-                    String setor = args.path("setor").asText("");
-                    String busca = args.path("busca").asText("");
-                    String ordenarPor = args.path("ordenar_por").asText("SCORE");
-                    int limite = args.hasNonNull("limite") ? args.get("limite").asInt(10) : 10;
-                    yield objectMapper.writeValueAsString(marketCatalogService.searchOpportunities(
-                            tipos.isEmpty() ? List.of("TODOS") : tipos,
-                            vereditos.isEmpty() ? List.of("COMPRAR") : vereditos,
-                            setor, busca, ordenarPor, limite, 1
-                    ));
-                }
-                case "explore_b3_alternatives" -> {
-                    Set<String> excluded = new HashSet<>();
-                    JsonNode exNode = args.path("exclude_tickers");
-                    if (exNode.isArray()) {
-                        exNode.forEach(n -> excluded.add(n.asText("").trim().toUpperCase(Locale.ROOT)));
-                    }
-                    String cls = args.path("asset_class").asText("ALL").toUpperCase(Locale.ROOT);
-                    boolean outsideOnly = args.path("outside_portfolio_only").asBoolean(false);
-                    List<String> tipos = switch (cls) {
-                        case "ACAO" -> List.of("ACAO");
-                        case "FII" -> List.of("FII");
-                        default -> List.of("TODOS");
-                    };
-                    var resp = marketCatalogService.searchOpportunities(
-                            tipos, List.of("COMPRAR"), null, null, "SCORE", 50, 1
-                    );
-                    var filtered = resp.items().stream()
-                            .filter(c -> !excluded.contains(c.ticker()))
-                            .filter(c -> !outsideOnly || !c.inPortfolio())
-                            .limit(8)
-                            .toList();
-                    yield objectMapper.writeValueAsString(filtered);
-                }
+                case "search_market_catalog" -> handleSearchCatalogTool(args);
+                case "explore_b3_alternatives" -> handleExploreAlternativesTool(args);
                 default -> "{\"error\":\"Ferramenta desconhecida\"}";
             };
-        } catch (Exception e) {
+        } catch (JsonProcessingException | RuntimeException e) {
+            log.warn("Falha ao executar ferramenta Java '{}': {}", toolName, e.getMessage());
             return "{\"error\":\"Falha ao executar calculo Java: " + e.getMessage() + "\"}";
         }
+    }
+
+    private String handleSugerirAporteTool(JsonNode args) throws JsonProcessingException {
+        BigDecimal valor = args.hasNonNull("valor")
+                ? BigDecimal.valueOf(args.get("valor").asDouble())
+                : BigDecimal.valueOf(thesisConfig.macro().aporteMensalPadrao());
+        List<String> tipos = new ArrayList<>();
+        JsonNode tiposNode = args.path("tipos_ativo");
+        if (tiposNode.isArray()) {
+            tiposNode.forEach(n -> tipos.add(n.asText("").trim().toUpperCase(Locale.ROOT)));
+        }
+        int qtd = args.hasNonNull("qtd_opcoes") ? args.get("qtd_opcoes").asInt(5) : 5;
+        String ordenarPor = args.path("ordenar_por").asText("SCORE");
+        String modoAlocacao = args.path("modo_alocacao").asText("TESE_AUTO");
+        boolean incluirFora = !args.has("incluir_fora_da_carteira") || args.path("incluir_fora_da_carteira").asBoolean(true);
+        return objectMapper.writeValueAsString(opportunityScannerService.sugerirAporte(
+                valor, tipos.isEmpty() ? List.of("TODOS") : tipos, qtd, ordenarPor, true, incluirFora, modoAlocacao, "BRL"));
+    }
+
+    private String handleSearchCatalogTool(JsonNode args) throws JsonProcessingException {
+        List<String> tipos = new ArrayList<>();
+        JsonNode tn = args.path("tipos_ativo");
+        if (tn.isArray()) {
+            tn.forEach(n -> tipos.add(n.asText("")));
+        }
+        List<String> vereditos = new ArrayList<>();
+        JsonNode vn = args.path("vereditos");
+        if (vn.isArray()) {
+            vn.forEach(n -> vereditos.add(n.asText("")));
+        }
+        String setor = args.path("setor").asText("");
+        String busca = args.path("busca").asText("");
+        String ordenarPor = args.path("ordenar_por").asText("SCORE");
+        int limite = args.hasNonNull("limite") ? args.get("limite").asInt(10) : 10;
+        return objectMapper.writeValueAsString(marketCatalogService.searchOpportunities(
+                tipos.isEmpty() ? List.of("TODOS") : tipos,
+                vereditos.isEmpty() ? List.of("COMPRAR") : vereditos,
+                setor, busca, ordenarPor, limite, 1
+        ));
+    }
+
+    private String handleExploreAlternativesTool(JsonNode args) throws JsonProcessingException {
+        Set<String> excluded = new HashSet<>();
+        JsonNode exNode = args.path("exclude_tickers");
+        if (exNode.isArray()) {
+            exNode.forEach(n -> excluded.add(n.asText("").trim().toUpperCase(Locale.ROOT)));
+        }
+        String cls = args.path("asset_class").asText("ALL").toUpperCase(Locale.ROOT);
+        boolean outsideOnly = args.path("outside_portfolio_only").asBoolean(false);
+        List<String> tipos = switch (cls) {
+            case "ACAO" -> List.of("ACAO");
+            case "FII" -> List.of("FII");
+            default -> List.of("TODOS");
+        };
+        var resp = marketCatalogService.searchOpportunities(
+                tipos, List.of("COMPRAR"), null, null, "SCORE", 50, 1
+        );
+        var filtered = resp.items().stream()
+                .filter(c -> !excluded.contains(c.ticker()))
+                .filter(c -> !outsideOnly || !c.inPortfolio())
+                .limit(8)
+                .toList();
+        return objectMapper.writeValueAsString(filtered);
     }
 
     private Map<String, Object> buildSimulationMap(PortfolioSummary sim) {

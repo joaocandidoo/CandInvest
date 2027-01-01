@@ -43,7 +43,6 @@ import java.util.concurrent.ConcurrentHashMap;
 public class B3MarketDataClient implements MarketDataProvider {
 
     private static final String USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
-    private static final DateTimeFormatter MONTH_FMT = DateTimeFormatter.ofPattern("MM/yyyy");
     private static final DateTimeFormatter DAY_FMT = DateTimeFormatter.ofPattern("dd/MM/yyyy");
 
     private static final Set<String> KNOWN_STOCK_UNITS = Set.of(

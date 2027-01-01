@@ -8,7 +8,6 @@ import com.candivest.domain.model.AiChatRequest;
 import com.candivest.domain.model.AiChatResponse;
 import com.candivest.domain.model.AiExplainResponse;
 import com.candivest.domain.model.OpportunitiesNowResponse;
-import com.candivest.domain.model.PortfolioSummary;
 import com.candivest.infrastructure.csv.B3CsvImporter;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;

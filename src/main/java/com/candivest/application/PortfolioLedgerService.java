@@ -11,6 +11,9 @@ import com.candivest.infrastructure.persistence.FundamentalRepository;
 import com.candivest.infrastructure.persistence.PortfolioTransactionRepository;
 import com.candivest.infrastructure.persistence.TradeRepository;
 import com.candivest.infrastructure.security.UserContextHolder;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -19,6 +22,7 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -26,6 +30,8 @@ import java.util.Map;
 
 @Service
 public class PortfolioLedgerService {
+
+    private static final Logger log = LoggerFactory.getLogger(PortfolioLedgerService.class);
 
     private final PortfolioTransactionRepository txRepository;
     private final TradeRepository tradeRepository;
@@ -148,7 +154,8 @@ public class PortfolioLedgerService {
         }
         try {
             jdbc.execute("PRAGMA busy_timeout=10000");
-        } catch (Exception ignored) {
+        } catch (DataAccessException e) {
+            log.debug("Nao foi possivel ajustar PRAGMA busy_timeout no SQLite: {}", e.getMessage());
         }
 
         // Valida todos os itens antes de gravar (garante atomicidade total em uma unica transacao SQLite).
@@ -253,7 +260,7 @@ public class PortfolioLedgerService {
     private static TipoAtivo parseTipoAtivo(String raw) {
         try {
             return TipoAtivo.valueOf(raw.trim().toUpperCase(Locale.ROOT));
-        } catch (Exception e) {
+        } catch (IllegalArgumentException | NullPointerException e) {
             throw new IllegalArgumentException("tipoAtivo invalido: " + raw);
         }
     }
@@ -264,7 +271,7 @@ public class PortfolioLedgerService {
         }
         try {
             return LocalDate.parse(raw.trim());
-        } catch (Exception e) {
+        } catch (DateTimeParseException e) {
             throw new IllegalArgumentException("dataOperacao invalida: " + raw + " (use YYYY-MM-DD).");
         }
     }
@@ -272,7 +279,7 @@ public class PortfolioLedgerService {
     private static YearMonth parseYearMonth(String raw) {
         try {
             return YearMonth.parse(raw.trim());
-        } catch (Exception e) {
+        } catch (DateTimeParseException | NullPointerException e) {
             throw new IllegalArgumentException("mes invalido: " + raw + " (use YYYY-MM).");
         }
     }

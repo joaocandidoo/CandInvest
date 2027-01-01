@@ -30,6 +30,8 @@ import com.candivest.infrastructure.security.UserContextHolder;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.annotation.PostConstruct;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.io.Resource;
 import org.springframework.stereotype.Service;
@@ -50,6 +52,8 @@ import java.util.stream.Collectors;
 
 @Service
 public class PortfolioService {
+
+    private static final Logger log = LoggerFactory.getLogger(PortfolioService.class);
 
     private final DatabaseMigrationService migrationService;
     private final TradeRepository tradeRepository;
@@ -378,7 +382,7 @@ public class PortfolioService {
         HistoryPeriod hp;
         try {
             hp = HistoryPeriod.parse(periodo);
-        } catch (Exception e) {
+        } catch (IllegalArgumentException e) {
             hp = HistoryPeriod.A1;
         }
         String rawUpper = rawTicker == null ? "" : rawTicker.trim().toUpperCase();
@@ -397,78 +401,32 @@ public class PortfolioService {
 
         Map<String, AssetFundamentals> localFundamentals = fundamentalRepository.findAllAsMap();
         PortfolioPosition pos = positionsByTicker.getOrDefault(ticker, positionsByTicker.get(rawUpper));
-        AssetFundamentals fund = localFundamentals.getOrDefault(ticker, localFundamentals.get(rawUpper));
-
-        if (fund != null && !fund.applicableMissing().isEmpty()) {
-            try {
-                Optional<AssetFundamentals> refreshed = marketDataProvider.fetchLiveFundamentals(ticker);
-                if (refreshed.isPresent()
-                        && refreshed.get().applicableMissing().size() < fund.applicableMissing().size()) {
-                    fundamentalRepository.upsertAll(List.of(refreshed.get()));
-                    fund = refreshed.get();
-                }
-            } catch (Exception ignored) {
-            }
-        }
+        AssetFundamentals fund = resolveOrRefreshFundamentals(
+                ticker, rawUpper, localFundamentals.getOrDefault(ticker, localFundamentals.get(rawUpper))
+        );
 
         if (fund == null) {
-            Optional<AssetFundamentals> liveFund = Optional.empty();
-            try {
-                liveFund = marketDataProvider.fetchLiveFundamentals(ticker);
-            } catch (Exception ignored) {
+            Optional<com.candivest.domain.model.MarketCatalogItem> catOpt = marketCatalogRepository.findByTicker(rawUpper);
+            if (catOpt.isEmpty()) {
+                catOpt = marketCatalogRepository.findByTicker(ticker);
             }
-            if (liveFund.isPresent()) {
-                fundamentalRepository.upsertAll(List.of(liveFund.get()));
-                fund = liveFund.get();
-            } else {
-                Optional<GlobalAssetUniverse.GlobalSeed> globalSeed = GlobalAssetUniverse.find(ticker);
-                if (globalSeed.isEmpty() && !rawUpper.equals(ticker)) {
-                    globalSeed = GlobalAssetUniverse.find(rawUpper);
-                }
-                if (globalSeed.isPresent()) {
-                    fund = globalSeed.get().toFundamentals("Global Universe (snapshot)");
-                    fundamentalRepository.upsertAll(List.of(fund));
-                } else {
-                    Optional<com.candivest.domain.model.MarketCatalogItem> catOpt = marketCatalogRepository.findByTicker(rawUpper);
-                    if (catOpt.isEmpty()) {
-                        catOpt = marketCatalogRepository.findByTicker(ticker);
-                    }
-                    if (catOpt.isPresent()) {
-                        return Optional.of(buildDetailFromCatalogItem(catOpt.get(), pos, hp.code()));
-                    }
-                    if (pos == null) {
-                        return Optional.empty();
-                    }
-                    fund = fallbackFundamentals(pos);
-                }
+            if (catOpt.isPresent()) {
+                return Optional.of(buildDetailFromCatalogItem(catOpt.get(), pos, hp.code()));
             }
+            if (pos == null) {
+                return Optional.empty();
+            }
+            fund = fallbackFundamentals(pos);
         }
 
-        if (fund != null && fund.assetType() != null && fund.assetType().isFii()
-                && B3MarketDataClient.isB3StockTicker(fund.ticker())) {
-            fund = new AssetFundamentals(
-                    fund.ticker(), fund.name(), AssetType.ACAO, fund.sector(),
-                    fund.financialSector(), fund.cyclical(), fund.understandsBusiness(),
-                    fund.referencePrice(), fund.bookValuePerShare(), fund.eps(),
-                    fund.avgDividendPerShare(), fund.dividendYield12m(), fund.roe(), fund.roe5yAvg(),
-                    fund.netDebtToEbitda(), fund.currentRatio(), fund.payoutRatio(),
-                    fund.payoutAbove100TwoYears(), fund.lossInTwoOfLastThreeYears(),
-                    fund.negativeOcfWithPositiveProfit(), fund.recurringDilution(),
-                    fund.piotroskiScore(), fund.altmanZDoublePrime(), fund.dailyLiquidity(),
-                    0.0, 0.0, fund.targetWeight(), fund.catalysts(), fund.risks(),
-                    fund.dataSource(), fund.updatedAt(), fund.missingFields(), fund.moeda()
-            );
-            try {
-                fundamentalRepository.upsertAll(List.of(fund));
-            } catch (Exception ignored) {
-            }
-        }
+        fund = normalizeMisclassifiedStock(fund);
 
         BigDecimal fallbackPrice = BigDecimal.valueOf(Math.max(0.0, fund.referencePrice())).setScale(2, RoundingMode.HALF_UP);
         MarketDataProvider.Quote quote;
         try {
             quote = marketDataProvider.getQuote(fund.ticker(), fund.referencePrice());
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
+            log.debug("Falha ao buscar cotacao ao vivo de {}; usando preco de referencia: {}", fund.ticker(), e.getMessage());
             quote = new MarketDataProvider.Quote(fallbackPrice, fund.dataSource(), java.time.Instant.now().toString());
         }
         BigDecimal price = (quote != null && quote.price() != null && quote.price().compareTo(BigDecimal.ZERO) > 0)
@@ -483,7 +441,8 @@ public class PortfolioService {
             history = marketDataProvider.getHistory(
                     fund.ticker(), hp.code(), price.doubleValue(), fund.avgDividendPerShare()
             );
-        } catch (Exception e) {
+        } catch (RuntimeException e) {
+            log.debug("Falha ao buscar historico de {} ({}): {}", fund.ticker(), hp.code(), e.getMessage());
             history = new MarketDataProvider.AssetHistory(List.of(), List.of(), price, BigDecimal.ZERO, fund.name());
         }
 
@@ -540,6 +499,78 @@ public class PortfolioService {
                 fxUsdBrl,
                 usT10y
         ));
+    }
+
+    private AssetFundamentals resolveOrRefreshFundamentals(
+            String ticker,
+            String rawUpper,
+            AssetFundamentals existing
+    ) {
+        AssetFundamentals fund = existing;
+        if (fund != null && !fund.applicableMissing().isEmpty()) {
+            try {
+                Optional<AssetFundamentals> refreshed = marketDataProvider.fetchLiveFundamentals(ticker);
+                if (refreshed.isPresent()
+                        && refreshed.get().applicableMissing().size() < fund.applicableMissing().size()) {
+                    fundamentalRepository.upsertAll(List.of(refreshed.get()));
+                    return refreshed.get();
+                }
+            } catch (RuntimeException e) {
+                log.debug("Falha ao atualizar fundamentos parciais de {}: {}", ticker, e.getMessage());
+            }
+            return fund;
+        }
+
+        if (fund != null) {
+            return fund;
+        }
+
+        Optional<AssetFundamentals> liveFund = Optional.empty();
+        try {
+            liveFund = marketDataProvider.fetchLiveFundamentals(ticker);
+        } catch (RuntimeException e) {
+            log.debug("Falha ao buscar fundamentos ao vivo de {}: {}", ticker, e.getMessage());
+        }
+        if (liveFund.isPresent()) {
+            fundamentalRepository.upsertAll(List.of(liveFund.get()));
+            return liveFund.get();
+        }
+
+        Optional<GlobalAssetUniverse.GlobalSeed> globalSeed = GlobalAssetUniverse.find(ticker);
+        if (globalSeed.isEmpty() && !rawUpper.equals(ticker)) {
+            globalSeed = GlobalAssetUniverse.find(rawUpper);
+        }
+        if (globalSeed.isPresent()) {
+            AssetFundamentals seeded = globalSeed.get().toFundamentals("Global Universe (snapshot)");
+            fundamentalRepository.upsertAll(List.of(seeded));
+            return seeded;
+        }
+        return null;
+    }
+
+    private AssetFundamentals normalizeMisclassifiedStock(AssetFundamentals fund) {
+        if (fund == null || fund.assetType() == null || !fund.assetType().isFii()
+                || !B3MarketDataClient.isB3StockTicker(fund.ticker())) {
+            return fund;
+        }
+        AssetFundamentals corrected = new AssetFundamentals(
+                fund.ticker(), fund.name(), AssetType.ACAO, fund.sector(),
+                fund.financialSector(), fund.cyclical(), fund.understandsBusiness(),
+                fund.referencePrice(), fund.bookValuePerShare(), fund.eps(),
+                fund.avgDividendPerShare(), fund.dividendYield12m(), fund.roe(), fund.roe5yAvg(),
+                fund.netDebtToEbitda(), fund.currentRatio(), fund.payoutRatio(),
+                fund.payoutAbove100TwoYears(), fund.lossInTwoOfLastThreeYears(),
+                fund.negativeOcfWithPositiveProfit(), fund.recurringDilution(),
+                fund.piotroskiScore(), fund.altmanZDoublePrime(), fund.dailyLiquidity(),
+                0.0, 0.0, fund.targetWeight(), fund.catalysts(), fund.risks(),
+                fund.dataSource(), fund.updatedAt(), fund.missingFields(), fund.moeda()
+        );
+        try {
+            fundamentalRepository.upsertAll(List.of(corrected));
+        } catch (RuntimeException e) {
+            log.debug("Falha ao persistir correcao de tipo para {}: {}", corrected.ticker(), e.getMessage());
+        }
+        return corrected;
     }
 
     private AssetDetailResponse buildDetailFromCatalogItem(
