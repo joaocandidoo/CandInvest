@@ -88,12 +88,17 @@ CandInvest/
 │   │       ├── data/                      # Dados sinteticos de exemplo para bootstrap inicial
 │   │       └── static/                    # Interface web (index.html, styles.css, app.js)
 │   └── test/java/com/candivest/           # Testes unitarios e de integracao (100% offline)
+├── gradle/wrapper/                        # Gradle Wrapper 8.11.1 (sem necessidade de instalar Gradle)
+├── scripts/
+│   ├── Abrir CandInvest.cmd               # Atalho Windows (1 clique)
+│   ├── abrir-candinvest.ps1               # Script launcher em background + abertura do navegador
+│   └── run-candinvest.ps1                 # Script para iniciar via Gradle Wrapper (gradlew.bat)
 ├── .env.example                           # Modelo de variaveis de ambiente opcionais
 ├── .gitignore                             # Protecao contra upload de bancos locais, .env e caches
-├── Abrir Candivest.cmd                    # Atalho Windows (1 clique)
-├── abrir-candivest.ps1                    # Script launcher em background + abertura do navegador
-├── run-candivest.ps1                      # Script para iniciar via Gradle bootRun
+├── LICENSE                                # Licenca MIT
 ├── build.gradle                           # Dependencias e configuracao de build Java 21
+├── gradlew                                # Gradle Wrapper (Linux / macOS)
+├── gradlew.bat                            # Gradle Wrapper (Windows)
 └── settings.gradle                        # Definicao do projeto Gradle
 ```
 
@@ -103,7 +108,7 @@ CandInvest/
 
 ### 1. Pré-requisitos
 - **Java JDK 21** ou superior instalado (`java -version`)
-- **Gradle 8+** instalado (`gradle -v`)
+- Não é necessário instalar o Gradle manualmente (o repositório inclui o **Gradle Wrapper 8.11.1**).
 
 ### 2. Clonar o repositório
 ```bash
@@ -130,19 +135,25 @@ export BRAPI_TOKEN="SEU_TOKEN_BRAPI"
 
 ### 4. Executar a aplicação
 
-**Opção A — Via Gradle diretamente:**
-```bash
-gradle bootRun
+**Opção A — Via Gradle Wrapper (Windows):**
+```powershell
+.\gradlew.bat bootRun
 ```
 
-**Opção B — Via script PowerShell no Windows:**
-```powershell
-.\run-candivest.ps1
+**Via Gradle Wrapper (Linux / macOS):**
+```bash
+./gradlew bootRun
 ```
+
+**Opção B — Via scripts em `scripts/` no Windows:**
+```powershell
+.\scripts\run-candinvest.ps1
+```
+Ou dê duplo clique em `scripts\Abrir CandInvest.cmd` (launcher em background + abertura automática do navegador).
 
 **Opção C — Gerando e executando o JAR empacotado:**
-```bash
-gradle bootJar
+```powershell
+.\gradlew.bat bootJar
 java -jar build/libs/candivest-1.0.0.jar
 ```
 
@@ -151,8 +162,8 @@ Após iniciar, abra no navegador: **`http://localhost:8080`**
 > Na primeira execução, o banco local `candivest.db` (ignorado pelo Git) é criado automaticamente a partir de `schema.sql` com dados simulados de demonstração, permitindo importar seu próprio extrato CSV da B3 pela interface.
 
 ### 5. Executar os testes automatizados
-```bash
-gradle test
+```powershell
+.\gradlew.bat test --no-daemon
 ```
 
 ---

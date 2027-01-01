@@ -1,7 +1,7 @@
 # Launcher de 1 clique do CandInvest: sobe o servidor se precisar e abre o painel no navegador.
 $ErrorActionPreference = "SilentlyContinue"
 
-$projectDir = $PSScriptRoot
+$projectDir = Split-Path -Parent $PSScriptRoot
 $jarPath = Join-Path $projectDir "build\libs\candivest-1.0.0.jar"
 $javaHomeJava = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME "bin\java.exe" } else { "" }
 
@@ -43,7 +43,12 @@ function Test-CandivestUp {
 }
 
 if (-not (Test-CandivestUp)) {
-    Start-Process -FilePath $javaExe -ArgumentList "-jar", "`"$jarPath`"" -WorkingDirectory $projectDir -WindowStyle Hidden
+    if (Test-Path $jarPath) {
+        Start-Process -FilePath $javaExe -ArgumentList "-jar", "`"$jarPath`"" -WorkingDirectory $projectDir -WindowStyle Hidden
+    } else {
+        $gradleWrapper = Join-Path $projectDir "gradlew.bat"
+        Start-Process -FilePath $gradleWrapper -ArgumentList "bootRun" -WorkingDirectory $projectDir -WindowStyle Hidden
+    }
     for ($i = 0; $i -lt 30; $i++) {
         Start-Sleep -Milliseconds 500
         if (Test-CandivestUp) { break }

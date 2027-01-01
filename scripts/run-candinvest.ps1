@@ -1,6 +1,8 @@
-# Sobe o CandInvest no terminal usando JDK 21 e Gradle disponiveis na maquina.
+# Sobe o CandInvest no terminal usando JDK 21 e Gradle Wrapper (gradlew.bat).
 $ErrorActionPreference = "Stop"
-Set-Location $PSScriptRoot
+
+$projectDir = Split-Path -Parent $PSScriptRoot
+Set-Location $projectDir
 
 $localGradle = Join-Path $env:USERPROFILE ".gemini\antigravity\scratch\.android-toolchain\gradle-8.11.1\bin\gradle.bat"
 
@@ -32,7 +34,7 @@ if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME "bin"))) {
     $env:Path = "$(Join-Path $env:JAVA_HOME 'bin');$env:Path"
 }
 
-$gradleWrapper = Join-Path $PSScriptRoot "gradlew.bat"
+$gradleWrapper = Join-Path $projectDir "gradlew.bat"
 $gradleCmd = if (Test-Path $gradleWrapper) {
     $gradleWrapper
 } elseif (Get-Command gradle -ErrorAction SilentlyContinue) {
@@ -42,7 +44,7 @@ $gradleCmd = if (Test-Path $gradleWrapper) {
 } elseif (Test-Path $localGradle) {
     $localGradle
 } else {
-    throw "Gradle nao encontrado. Instale o Gradle 8+ ou defina GRADLE_HOME."
+    throw "Gradle Wrapper (gradlew.bat) e Gradle nao encontrados."
 }
 
 Write-Host "Iniciando CandInvest em http://localhost:8080 ..." -ForegroundColor Cyan
