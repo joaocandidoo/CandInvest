@@ -95,7 +95,7 @@ CandInvest/
 │   └── run-candinvest.ps1                 # Script para iniciar via Gradle Wrapper (gradlew.bat)
 ├── .env.example                           # Modelo de variaveis de ambiente opcionais
 ├── .gitignore                             # Protecao contra upload de bancos locais, .env e caches
-├── LICENSE                                # Licenca MIT
+├── LICENSE                                # Todos os direitos reservados (uso exclusivo para visualização e portfólio — veja o arquivo LICENSE)
 ├── build.gradle                           # Dependencias e configuracao de build Java 21
 ├── gradlew                                # Gradle Wrapper (Linux / macOS)
 ├── gradlew.bat                            # Gradle Wrapper (Windows)
