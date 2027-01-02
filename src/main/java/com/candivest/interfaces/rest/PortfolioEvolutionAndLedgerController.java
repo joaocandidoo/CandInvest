@@ -9,11 +9,14 @@ import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestMethod;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -49,38 +52,106 @@ public class PortfolioEvolutionAndLedgerController {
         this.objectMapper = objectMapper;
     }
 
+    public record UpsertAssetRequest(
+            String ticker,
+            BigDecimal quantidade,
+            BigDecimal precoMedio,
+            BigDecimal precoUnitario,
+            String tipoAtivo,
+            Boolean substituirPosicao
+    ) {
+        BigDecimal resolvedPrice() {
+            return precoMedio != null ? precoMedio : precoUnitario;
+        }
+    }
+
     @GetMapping("/resumo")
     public ResponseEntity<?> getResumo(
             @RequestParam(required = false) BigDecimal aporte,
             @RequestParam(required = false, defaultValue = "BRL") String moeda
     ) {
-        try {
-            return ResponseEntity.ok(portfolioService.getConsolidatedPortfolio(aporte, moeda));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
+        return ResponseEntity.ok(portfolioService.getConsolidatedPortfolio(aporte, moeda));
+    }
+
+    @PostMapping("/ativos")
+    public ResponseEntity<?> adicionarAtivo(@RequestBody UpsertAssetRequest request) {
+        if (request == null) {
+            throw new IllegalArgumentException("Informe ticker, quantidade e precoMedio do ativo.");
         }
+        boolean replace = Boolean.TRUE.equals(request.substituirPosicao());
+        return ResponseEntity.ok(portfolioService.quickAddAsset(
+                request.ticker(), request.quantidade(), request.resolvedPrice(), request.tipoAtivo(), replace
+        ));
+    }
+
+    @RequestMapping(value = "/ativos/{ticker}", method = {RequestMethod.PUT, RequestMethod.PATCH})
+    public ResponseEntity<?> atualizarPosicao(
+            @PathVariable String ticker,
+            @RequestBody UpsertAssetRequest request
+    ) {
+        if (request == null) {
+            throw new IllegalArgumentException("Informe os campos da posicao a atualizar.");
+        }
+        return portfolioService.updateAssetPosition(
+                        ticker, request.quantidade(), request.resolvedPrice(), request.tipoAtivo()
+                )
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(404).body(Map.of(
+                        "status", "NAO_ENCONTRADO",
+                        "message", "Ativo '" + ticker.toUpperCase() + "' nao encontrado na sua carteira."
+                )));
+    }
+
+    @DeleteMapping("/ativos/{ticker}")
+    public ResponseEntity<?> removerAtivo(@PathVariable String ticker) {
+        return portfolioService.removeAssetPosition(ticker)
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(404).body(Map.of(
+                        "status", "NAO_ENCONTRADO",
+                        "message", "Ativo '" + ticker.toUpperCase() + "' nao encontrado na sua carteira."
+                )));
+    }
+
+    @GetMapping("/simular-dividendos")
+    public ResponseEntity<?> simularDividendosGet(
+            @RequestParam(required = false) BigDecimal aporteMensal,
+            @RequestParam(required = false) Integer horizonteAnos,
+            @RequestParam(required = false) Double dyAnualPct,
+            @RequestParam(required = false) Boolean reinvestirDividendos,
+            @RequestParam(required = false) Double ntnbRealPct,
+            @RequestParam(required = false) Double bazinPisoPct,
+            @RequestParam(required = false) BigDecimal rendaMensalAlvo
+    ) {
+        return ResponseEntity.ok(portfolioService.simulateDividends(
+                new PortfolioService.DividendSimulationRequest(
+                        aporteMensal, horizonteAnos, dyAnualPct, reinvestirDividendos,
+                        ntnbRealPct, bazinPisoPct, rendaMensalAlvo
+                )
+        ));
+    }
+
+    @PostMapping("/simular-dividendos")
+    public ResponseEntity<?> simularDividendosPost(
+            @RequestBody(required = false) PortfolioService.DividendSimulationRequest request
+    ) {
+        return ResponseEntity.ok(portfolioService.simulateDividends(request));
     }
 
     @PostMapping("/lote")
     public ResponseEntity<?> cadastrarEmLote(@RequestBody JsonNode body) {
-        try {
-            List<PortfolioLedgerService.BatchItemRequest> items;
-            if (body.isArray()) {
-                items = objectMapper.convertValue(body, new TypeReference<>() {});
-            } else if (body.has("itens") && body.get("itens").isArray()) {
-                items = objectMapper.convertValue(body.get("itens"), new TypeReference<>() {});
-            } else if (body.has("items") && body.get("items").isArray()) {
-                items = objectMapper.convertValue(body.get("items"), new TypeReference<>() {});
-            } else {
-                return ResponseEntity.badRequest().body(Map.of(
-                        "status", "ERRO",
-                        "message", "Envie uma lista JSON de ativos: [{ ticker, quantidade, precoMedio, dataOperacao, moeda }]."
-                ));
-            }
-            return ResponseEntity.ok(ledgerService.registerBatch(items));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
+        List<PortfolioLedgerService.BatchItemRequest> items;
+        if (body.isArray()) {
+            items = objectMapper.convertValue(body, new TypeReference<>() {});
+        } else if (body.has("itens") && body.get("itens").isArray()) {
+            items = objectMapper.convertValue(body.get("itens"), new TypeReference<>() {});
+        } else if (body.has("items") && body.get("items").isArray()) {
+            items = objectMapper.convertValue(body.get("items"), new TypeReference<>() {});
+        } else {
+            throw new IllegalArgumentException(
+                    "Envie uma lista JSON de ativos: [{ ticker, quantidade, precoMedio, dataOperacao, moeda }]."
+            );
         }
+        return ResponseEntity.ok(ledgerService.registerBatch(items));
     }
 
     @GetMapping("/evolucao")
@@ -88,11 +159,7 @@ public class PortfolioEvolutionAndLedgerController {
             @RequestParam(required = false, defaultValue = "1A") String periodo,
             @RequestParam(required = false, defaultValue = "BRL") String moeda
     ) {
-        try {
-            return ResponseEntity.ok(analyticsService.getEvolution(periodo, moeda));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return ResponseEntity.ok(analyticsService.getEvolution(periodo, moeda));
     }
 
     @GetMapping("/proventos-agenda")
@@ -100,20 +167,12 @@ public class PortfolioEvolutionAndLedgerController {
             @RequestParam(required = false, defaultValue = "BRL") String moeda,
             @RequestParam(required = false, defaultValue = "1A") String periodo
     ) {
-        try {
-            return ResponseEntity.ok(analyticsService.getDividendsAgenda(moeda, periodo));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return ResponseEntity.ok(analyticsService.getDividendsAgenda(moeda, periodo));
     }
 
     @PostMapping("/operacoes")
     public ResponseEntity<?> registrarOperacao(@RequestBody PortfolioLedgerService.CreateOperationRequest request) {
-        try {
-            return ResponseEntity.ok(ledgerService.registerOperation(request));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return ResponseEntity.ok(ledgerService.registerOperation(request));
     }
 
     @GetMapping("/atividade")
@@ -124,20 +183,12 @@ public class PortfolioEvolutionAndLedgerController {
             @RequestParam(required = false) String mes,
             @RequestParam(required = false, defaultValue = "200") Integer limite
     ) {
-        try {
-            return ResponseEntity.ok(ledgerService.listActivity(ticker, tipoOperacao, tipoAtivo, mes, limite));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return ResponseEntity.ok(ledgerService.listActivity(ticker, tipoOperacao, tipoAtivo, mes, limite));
     }
 
     @GetMapping("/imposto-renda")
     public ResponseEntity<?> getImpostoRenda(@RequestParam(required = false) String mes) {
-        try {
-            return ResponseEntity.ok(taxReportService.calculateMonthlyReport(mes));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return ResponseEntity.ok(taxReportService.calculateMonthlyReport(mes));
     }
 
     @GetMapping("/metas")
@@ -147,12 +198,8 @@ public class PortfolioEvolutionAndLedgerController {
 
     @PutMapping("/metas")
     public ResponseEntity<?> atualizarMetas(@RequestBody JsonNode body) {
-        try {
-            Map<String, BigDecimal> rawTargets = extractTargetsMap(body);
-            return ResponseEntity.ok(allocationTargetService.saveTargets(rawTargets));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        Map<String, BigDecimal> rawTargets = extractTargetsMap(body);
+        return ResponseEntity.ok(allocationTargetService.saveTargets(rawTargets));
     }
 
     private Map<String, BigDecimal> extractTargetsMap(JsonNode body) {

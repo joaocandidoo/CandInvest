@@ -5,7 +5,9 @@ spring:
   application:
     name: candivest
   config:
-    import: classpath:tese.yml
+    import:
+      - classpath:tese.yml
+      - optional:file:.env[.properties]
   servlet:
     multipart:
       max-file-size: 25MB
@@ -100,3 +102,7 @@ candivest:
   seed:
     csv-resource: classpath:data/extrato-b3-exemplo.csv
     fundamentals-resource: classpath:data/fundamentos-bigdata.json
+
+  ze-bridge:
+    token: ${ZE_BRIDGE_TOKEN:}
+    primary-user-login: ${ZE_BRIDGE_USER_LOGIN:}

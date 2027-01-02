@@ -80,6 +80,23 @@ public class AuthService {
         return userRepository.findUserByValidSession(sha256(rawToken.trim()), Instant.now());
     }
 
+    public Optional<AuthUser> authenticateLocalBridge(
+            String providedToken,
+            String expectedToken,
+            String preferredLogin
+    ) {
+        if (providedToken == null || providedToken.isBlank()
+                || expectedToken == null || expectedToken.isBlank()) {
+            return Optional.empty();
+        }
+        byte[] providedBytes = providedToken.trim().getBytes(StandardCharsets.UTF_8);
+        byte[] expectedBytes = expectedToken.trim().getBytes(StandardCharsets.UTF_8);
+        if (!MessageDigest.isEqual(providedBytes, expectedBytes)) {
+            return Optional.empty();
+        }
+        return userRepository.findPrimaryUser(preferredLogin);
+    }
+
     public void logout(String rawToken) {
         if (rawToken != null && !rawToken.isBlank()) {
             userRepository.deleteSession(sha256(rawToken.trim()));

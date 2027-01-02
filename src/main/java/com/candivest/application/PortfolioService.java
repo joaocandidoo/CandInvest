@@ -44,6 +44,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -135,6 +136,45 @@ public class PortfolioService {
             List<TradeRecord> items
     ) {}
 
+    public record DividendSimulationRequest(
+            BigDecimal aporteMensal,
+            Integer horizonteAnos,
+            Double dyAnualPct,
+            Boolean reinvestirDividendos,
+            Double ntnbRealPct,
+            Double bazinPisoPct,
+            BigDecimal rendaMensalAlvo
+    ) {}
+
+    public record DividendSimulationYear(
+            int ano,
+            BigDecimal patrimonio,
+            BigDecimal totalAportado,
+            BigDecimal rendaMensalEstimada,
+            BigDecimal rendaAnualEstimada
+    ) {}
+
+    public record DividendSimulationResponse(
+            String moeda,
+            BigDecimal patrimonioInicial,
+            BigDecimal patrimonioFinal,
+            BigDecimal totalAportado,
+            BigDecimal dividendosAcumulados,
+            BigDecimal rendaMensalInicial,
+            BigDecimal rendaAnualInicial,
+            BigDecimal rendaMensalFinal,
+            BigDecimal rendaAnualFinal,
+            BigDecimal dyAnualUtilizadoPct,
+            BigDecimal aporteMensal,
+            int horizonteAnos,
+            boolean reinvestirDividendos,
+            double ntnbRealPct,
+            double bazinPisoPct,
+            BigDecimal rendaMensalAlvo,
+            Integer mesesParaRendaAlvo,
+            List<DividendSimulationYear> evolucaoAnual
+    ) {}
+
     @PostConstruct
     void seedOnFirstBoot() {
         try {
@@ -162,25 +202,36 @@ public class PortfolioService {
     }
 
     public QuickAddResult quickAddAsset(QuickAddRequest request) {
-        String ticker = B3MarketDataClient.normalizeTicker(request.ticker());
-        if (ticker.isBlank() || (!B3MarketDataClient.isB3Ticker(ticker) && !B3MarketDataClient.isGlobalTicker(ticker))) {
-            throw new IllegalArgumentException("Informe um codigo B3 ou Global valido (ex: PETR4, ITUB4, MXRF11, AAPL, VOO).");
+        if (request == null) {
+            throw new IllegalArgumentException("Informe os dados do ativo (ticker, quantidade e preco medio).");
         }
-        if (request.quantity() == null || request.quantity().compareTo(BigDecimal.ZERO) <= 0) {
+        return quickAddAsset(request.ticker(), request.quantity(), request.averagePrice(), null, request.replacePosition());
+    }
+
+    public QuickAddResult quickAddAsset(
+            String rawTicker,
+            BigDecimal quantity,
+            BigDecimal averagePrice,
+            String rawAssetType,
+            boolean replacePosition
+    ) {
+        String ticker = validateTicker(rawTicker);
+        if (quantity == null || quantity.compareTo(BigDecimal.ZERO) <= 0) {
             throw new IllegalArgumentException("A quantidade deve ser maior que zero.");
         }
-        if (request.averagePrice() == null || request.averagePrice().compareTo(BigDecimal.ZERO) <= 0) {
-            throw new IllegalArgumentException("Informe o preco medio pago por acao/cota.");
+        if (averagePrice == null || averagePrice.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("Informe o preco medio pago por acao/cota maior que zero.");
         }
 
-        BigDecimal qty = request.quantity().setScale(2, RoundingMode.HALF_UP);
-        BigDecimal avgPrice = request.averagePrice().setScale(2, RoundingMode.HALF_UP);
+        BigDecimal qty = quantity.setScale(2, RoundingMode.HALF_UP);
+        BigDecimal avgPrice = averagePrice.setScale(2, RoundingMode.HALF_UP);
 
         AssetFundamentals fund = ensureFundamentalsForTicker(ticker, avgPrice);
+        AssetType resolvedType = resolveOptionalAssetType(rawAssetType, fund.assetType());
         TradeRecord trade = new TradeRecord(
                 LocalDate.now(),
                 ticker,
-                fund.assetType(),
+                resolvedType,
                 OperationType.COMPRA,
                 qty,
                 avgPrice,
@@ -190,39 +241,37 @@ public class PortfolioService {
         );
 
         long userId = currentUserId();
-        if (request.replacePosition()) {
+        if (replacePosition) {
             tradeRepository.replaceTickerPosition(userId, trade);
         } else {
             int inserted = tradeRepository.saveAllIgnoreDuplicates(userId, List.of(trade));
             if (inserted == 0) {
                 // Caso ja exista compra identica hoje, atualiza a posicao consolidada com a soma das quantidades.
-                Optional<PortfolioPosition> existingPos = positionCalculator
-                        .consolidate(tradeRepository.findAllOrderedByUser(userId))
-                        .stream()
-                        .filter(p -> p.ticker().equals(ticker))
-                        .findFirst();
+                Optional<PortfolioPosition> existingPos = findUserPosition(userId, ticker);
                 if (existingPos.isPresent()) {
                     PortfolioPosition p = existingPos.get();
                     BigDecimal newQty = p.quantity().add(qty);
                     BigDecimal newTotal = p.totalInvested().add(qty.multiply(avgPrice));
                     BigDecimal newAvg = newTotal.divide(newQty, 2, RoundingMode.HALF_UP);
                     tradeRepository.replaceTickerPosition(userId, new TradeRecord(
-                            LocalDate.now(), ticker, fund.assetType(), OperationType.COMPRA,
+                            LocalDate.now(), ticker, resolvedType, OperationType.COMPRA,
                             newQty, newAvg, BigDecimal.ZERO, "CADASTRO_RAPIDO", fund.moeda()
                     ));
                 }
             }
         }
         txRepository.insert(userId, new PortfolioTransaction(
-                null, ticker, OperationType.COMPRA, TipoAtivo.classify(ticker, fund.assetType()),
+                null, ticker, OperationType.COMPRA, TipoAtivo.classify(ticker, resolvedType),
                 fund.moeda(), qty, avgPrice, BigDecimal.ZERO, LocalDate.now(),
-                "Cadastro rapido", qty.multiply(avgPrice).setScale(2, RoundingMode.HALF_UP)
+                replacePosition ? "Atualizacao de posicao" : "Cadastro rapido",
+                qty.multiply(avgPrice).setScale(2, RoundingMode.HALF_UP)
         ));
 
         AssetDetailResponse detail = getAssetDetail(ticker).orElseThrow();
         String msg = String.format(
-                "%s adicionado a carteira! Cotacao atual R$ %s (%s) · Veredito %s (Nota %d/100).",
+                "%s %s na carteira! Cotacao atual R$ %s (%s) · Veredito %s (Nota %d/100).",
                 detail.ticker(),
+                replacePosition ? "atualizado" : "adicionado",
                 detail.currentPrice().toPlainString().replace('.', ','),
                 detail.quoteProvider(),
                 detail.evaluation().verdict().name(),
@@ -243,6 +292,76 @@ public class PortfolioService {
                 detail.evaluation().candivestScore(),
                 msg
         );
+    }
+
+    public Optional<QuickAddResult> updateAssetPosition(
+            String rawTicker,
+            BigDecimal quantity,
+            BigDecimal averagePrice,
+            String rawAssetType
+    ) {
+        String ticker = validateTicker(rawTicker);
+        if (quantity == null && averagePrice == null && (rawAssetType == null || rawAssetType.isBlank())) {
+            throw new IllegalArgumentException("Informe ao menos quantidade, precoMedio ou tipoAtivo para atualizar.");
+        }
+        long userId = currentUserId();
+        Optional<PortfolioPosition> existingOpt = findUserPosition(userId, ticker);
+        if (existingOpt.isEmpty()) {
+            return Optional.empty();
+        }
+        PortfolioPosition existing = existingOpt.get();
+        BigDecimal effectiveQty = quantity != null ? quantity : existing.quantity();
+        BigDecimal effectiveAvg = averagePrice != null ? averagePrice : existing.averagePrice();
+        return Optional.of(quickAddAsset(ticker, effectiveQty, effectiveAvg, rawAssetType, true));
+    }
+
+    public Optional<Map<String, Object>> removeAssetPosition(String rawTicker) {
+        String ticker = validateTicker(rawTicker);
+        long userId = currentUserId();
+        int removedTrades = tradeRepository.deleteTickerPosition(userId, ticker);
+        int removedTx = txRepository.deleteByUserAndTicker(userId, ticker);
+        if (removedTrades == 0 && removedTx == 0) {
+            return Optional.empty();
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("status", "OK");
+        result.put("ticker", ticker);
+        result.put("removedTrades", removedTrades);
+        result.put("removedTransactions", removedTx);
+        result.put("message", "Ativo " + ticker + " removido da carteira com sucesso.");
+        return Optional.of(result);
+    }
+
+    private Optional<PortfolioPosition> findUserPosition(long userId, String ticker) {
+        return positionCalculator.consolidate(tradeRepository.findAllOrderedByUser(userId))
+                .stream()
+                .filter(p -> p.ticker().equals(ticker))
+                .findFirst();
+    }
+
+    private static String validateTicker(String rawTicker) {
+        String ticker = B3MarketDataClient.normalizeTicker(rawTicker);
+        if (ticker.isBlank() || (!B3MarketDataClient.isB3Ticker(ticker) && !B3MarketDataClient.isGlobalTicker(ticker))) {
+            throw new IllegalArgumentException("Informe um codigo B3 ou Global valido (ex: PETR4, ITUB4, MXRF11, AAPL, VOO).");
+        }
+        return ticker;
+    }
+
+    private static AssetType resolveOptionalAssetType(String rawAssetType, AssetType fallback) {
+        if (rawAssetType == null || rawAssetType.isBlank()) {
+            return fallback;
+        }
+        String norm = rawAssetType.trim().toUpperCase(Locale.ROOT);
+        return switch (norm) {
+            case "ACAO", "FII_TIJOLO", "FII_PAPEL", "STOCK_US", "ETF_US", "REIT_US" -> AssetType.valueOf(norm);
+            case "FII" -> fallback.isFii() ? fallback : AssetType.FII_TIJOLO;
+            case "GLOBAL" -> fallback.isGlobal() ? fallback : AssetType.STOCK_US;
+            case "ETF", "BDR" -> AssetType.ACAO;
+            default -> throw new IllegalArgumentException(
+                    "Tipo de ativo invalido: '" + rawAssetType
+                            + "'. Use ACAO, FII, FII_TIJOLO, FII_PAPEL, BDR, ETF, STOCK_US, ETF_US, REIT_US ou GLOBAL."
+            );
+        };
     }
 
     public B3CsvImporter.SmartImportPreview previewImport(byte[] fileBytes, String filename) {
@@ -686,6 +805,102 @@ public class PortfolioService {
                 simMacro, config.pesos(), simAcoes, config.fiis(), config.semaforo(), config.carteira()
         );
         return buildPortfolioSummary(monthlyContribution, simConfig, "BRL");
+    }
+
+    public DividendSimulationResponse simulateDividends(DividendSimulationRequest req) {
+        BigDecimal aporte = (req != null && req.aporteMensal() != null)
+                ? req.aporteMensal()
+                : BigDecimal.valueOf(config.macro().aporteMensalPadrao());
+        if (aporte.compareTo(BigDecimal.ZERO) < 0) {
+            throw new IllegalArgumentException("O aporte mensal nao pode ser negativo.");
+        }
+
+        int horizonte = (req != null && req.horizonteAnos() != null) ? req.horizonteAnos() : 10;
+        if (horizonte < 1 || horizonte > 50) {
+            throw new IllegalArgumentException("O horizonte deve ficar entre 1 e 50 anos.");
+        }
+
+        if (req != null && req.dyAnualPct() != null && (req.dyAnualPct() <= 0 || req.dyAnualPct() > 100)) {
+            throw new IllegalArgumentException("O dividend yield anual deve ser maior que 0 e no maximo 100%.");
+        }
+        if (req != null && req.ntnbRealPct() != null && (req.ntnbRealPct() <= 0 || req.ntnbRealPct() > 30)) {
+            throw new IllegalArgumentException("A taxa real da NTN-B deve ficar entre 0 e 30%.");
+        }
+        if (req != null && req.bazinPisoPct() != null && (req.bazinPisoPct() <= 0 || req.bazinPisoPct() > 30)) {
+            throw new IllegalArgumentException("O piso Bazin deve ficar entre 0 e 30%.");
+        }
+        BigDecimal rendaAlvo = req != null ? req.rendaMensalAlvo() : null;
+        if (rendaAlvo != null && rendaAlvo.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new IllegalArgumentException("A renda mensal alvo deve ser maior que zero.");
+        }
+
+        boolean reinvestir = req == null || req.reinvestirDividendos() == null || req.reinvestirDividendos();
+        Double ntnbParam = req != null ? req.ntnbRealPct() : null;
+        Double bazinParam = req != null ? req.bazinPisoPct() : null;
+
+        PortfolioSummary scenario = simulateScenario(ntnbParam, aporte, bazinParam);
+        BigDecimal patrimonioInicial = scenario.totalCurrentValue().setScale(2, RoundingMode.HALF_UP);
+        double defaultDyPct = scenario.portfolioDividendYieldPct().compareTo(BigDecimal.ZERO) > 0
+                ? scenario.portfolioDividendYieldPct().doubleValue()
+                : (bazinParam != null ? bazinParam : config.acoes().bazinPisoDy() * 100.0);
+        double dyAnualPct = (req != null && req.dyAnualPct() != null) ? req.dyAnualPct() : defaultDyPct;
+        BigDecimal monthlyRate = BigDecimal.valueOf(dyAnualPct / 100.0 / 12.0);
+
+        BigDecimal patrimonio = patrimonioInicial;
+        BigDecimal totalAportado = BigDecimal.ZERO;
+        BigDecimal dividendosAcumulados = BigDecimal.ZERO;
+        Integer mesesParaAlvo = null;
+        List<DividendSimulationYear> evolucao = new ArrayList<>(horizonte);
+
+        int totalMeses = horizonte * 12;
+        for (int mes = 1; mes <= totalMeses; mes++) {
+            BigDecimal dividendoMes = patrimonio.multiply(monthlyRate);
+            dividendosAcumulados = dividendosAcumulados.add(dividendoMes);
+            patrimonio = patrimonio.add(aporte);
+            if (reinvestir) {
+                patrimonio = patrimonio.add(dividendoMes);
+            }
+            totalAportado = totalAportado.add(aporte);
+
+            BigDecimal rendaMensalAtual = patrimonio.multiply(monthlyRate);
+            if (rendaAlvo != null && mesesParaAlvo == null && rendaMensalAtual.compareTo(rendaAlvo) >= 0) {
+                mesesParaAlvo = mes;
+            }
+            if (mes % 12 == 0) {
+                BigDecimal rendaMesScaled = rendaMensalAtual.setScale(2, RoundingMode.HALF_UP);
+                evolucao.add(new DividendSimulationYear(
+                        mes / 12,
+                        patrimonio.setScale(2, RoundingMode.HALF_UP),
+                        totalAportado.setScale(2, RoundingMode.HALF_UP),
+                        rendaMesScaled,
+                        rendaMesScaled.multiply(BigDecimal.valueOf(12)).setScale(2, RoundingMode.HALF_UP)
+                ));
+            }
+        }
+
+        BigDecimal rendaMensalInicial = patrimonioInicial.multiply(monthlyRate).setScale(2, RoundingMode.HALF_UP);
+        BigDecimal rendaMensalFinal = patrimonio.multiply(monthlyRate).setScale(2, RoundingMode.HALF_UP);
+
+        return new DividendSimulationResponse(
+                scenario.moeda(),
+                patrimonioInicial,
+                patrimonio.setScale(2, RoundingMode.HALF_UP),
+                totalAportado.setScale(2, RoundingMode.HALF_UP),
+                dividendosAcumulados.setScale(2, RoundingMode.HALF_UP),
+                rendaMensalInicial,
+                rendaMensalInicial.multiply(BigDecimal.valueOf(12)).setScale(2, RoundingMode.HALF_UP),
+                rendaMensalFinal,
+                rendaMensalFinal.multiply(BigDecimal.valueOf(12)).setScale(2, RoundingMode.HALF_UP),
+                scale2(dyAnualPct),
+                aporte.setScale(2, RoundingMode.HALF_UP),
+                horizonte,
+                reinvestir,
+                scenario.ntnbRealPct(),
+                round2(bazinParam != null ? bazinParam : config.acoes().bazinPisoDy() * 100.0),
+                rendaAlvo != null ? rendaAlvo.setScale(2, RoundingMode.HALF_UP) : null,
+                mesesParaAlvo,
+                evolucao
+        );
     }
 
     private PortfolioSummary buildPortfolioSummary(BigDecimal monthlyContribution, ThesisConfig activeConfig, String targetCurrency) {

@@ -70,6 +70,34 @@ public class UserRepository {
         return rows.stream().findFirst();
     }
 
+    public Optional<AuthUser> findPrimaryUser(String preferredLogin) {
+        if (preferredLogin != null && !preferredLogin.isBlank()) {
+            Optional<AuthUser> preferred = findByLogin(preferredLogin).map(StoredUser::toPublicUser);
+            if (preferred.isPresent()) {
+                return preferred;
+            }
+        }
+        List<AuthUser> rows = jdbc.query(
+                """
+                SELECT u.id, u.name, u.login, u.created_at
+                FROM users u
+                ORDER BY
+                    CASE WHEN LOWER(u.login) = LOWER(?) THEN 1 ELSE 0 END ASC,
+                    (SELECT COUNT(*) FROM trades t WHERE t.user_id = u.id) DESC,
+                    u.id ASC
+                LIMIT 1
+                """,
+                (rs, i) -> new AuthUser(
+                        rs.getLong("id"),
+                        rs.getString("name"),
+                        rs.getString("login"),
+                        rs.getString("created_at")
+                ),
+                DatabaseMigrationService.DEFAULT_DEMO_LOGIN
+        );
+        return rows.stream().findFirst();
+    }
+
     public AuthUser create(String name, String login, String passwordHash) {
         String createdAt = Instant.now().toString();
         KeyHolder keyHolder = new GeneratedKeyHolder();

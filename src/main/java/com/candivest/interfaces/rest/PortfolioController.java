@@ -51,11 +51,7 @@ public class PortfolioController {
             @RequestParam(required = false) BigDecimal aporte,
             @RequestParam(required = false, defaultValue = "BRL") String moeda
     ) {
-        try {
-            return ResponseEntity.ok(portfolioService.getConsolidatedPortfolio(aporte, moeda));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return ResponseEntity.ok(portfolioService.getConsolidatedPortfolio(aporte, moeda));
     }
 
     @GetMapping("/aporte/sugestao")
@@ -70,12 +66,8 @@ public class PortfolioController {
             @RequestParam(required = false, defaultValue = "TESE_AUTO") String modoAlocacao,
             @RequestParam(required = false, defaultValue = "BRL") String moeda
     ) {
-        try {
-            return ResponseEntity.ok(opportunityScannerService.sugerirAporte(
-                    valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira, modoAlocacao, moeda, subClasse));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return ResponseEntity.ok(opportunityScannerService.sugerirAporte(
+                valor, tiposAtivo, qtdOpcoes, ordenarPor, apenasComprar, incluirForaDaCarteira, modoAlocacao, moeda, subClasse));
     }
 
     @GetMapping("/opportunities/now")
@@ -94,13 +86,9 @@ public class PortfolioController {
             @RequestParam(required = false, defaultValue = "1") Integer pagina,
             @RequestParam(required = false) String mercado
     ) {
-        try {
-            return ResponseEntity.ok(marketCatalogService.searchOpportunities(
-                    tiposAtivo, vereditos, setor, busca, ordenarPor, limite, pagina, mercado
-            ));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return ResponseEntity.ok(marketCatalogService.searchOpportunities(
+                tiposAtivo, vereditos, setor, busca, ordenarPor, limite, pagina, mercado
+        ));
     }
 
     @GetMapping("/global/oportunidades")
@@ -117,18 +105,14 @@ public class PortfolioController {
             @RequestParam(required = false) Integer tamanho,
             @RequestParam(required = false) Integer limite
     ) {
-        try {
-            List<String> effVereditos = (veredito != null && !veredito.isEmpty()) ? veredito : vereditos;
-            String effSort = (ordenar != null && !ordenar.isBlank())
-                    ? ordenar
-                    : ((ordenarPor != null && !ordenarPor.isBlank()) ? ordenarPor : "SCORE");
-            Integer effSize = tamanho != null ? tamanho : (limite != null ? limite : 20);
-            return ResponseEntity.ok(marketCatalogService.searchGlobalOpportunities(
-                    subClasse, setor, tag, effVereditos, busca, effSort, pagina, effSize
-            ));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        List<String> effVereditos = (veredito != null && !veredito.isEmpty()) ? veredito : vereditos;
+        String effSort = (ordenar != null && !ordenar.isBlank())
+                ? ordenar
+                : ((ordenarPor != null && !ordenarPor.isBlank()) ? ordenarPor : "SCORE");
+        Integer effSize = tamanho != null ? tamanho : (limite != null ? limite : 20);
+        return ResponseEntity.ok(marketCatalogService.searchGlobalOpportunities(
+                subClasse, setor, tag, effVereditos, busca, effSort, pagina, effSize
+        ));
     }
 
     @GetMapping("/mercado/cotacao-rapida")
@@ -151,29 +135,17 @@ public class PortfolioController {
             @PathVariable String ticker,
             @RequestParam(required = false, defaultValue = "1A") String periodo
     ) {
-        try {
-            return portfolioService.getAssetDetail(ticker, periodo)
-                    .<ResponseEntity<?>>map(ResponseEntity::ok)
-                    .orElseGet(() -> ResponseEntity.status(404).body(Map.of(
-                            "status", "NAO_ENCONTRADO",
-                            "message", "Ticker '" + ticker.toUpperCase() + "' nao foi localizado. Confira o codigo (ex: PETR4, ITUB4, XPML11, AAPL)."
-                    )));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("status", "ERRO", "message", e.getMessage()));
-        }
+        return portfolioService.getAssetDetail(ticker, periodo)
+                .<ResponseEntity<?>>map(ResponseEntity::ok)
+                .orElseGet(() -> ResponseEntity.status(404).body(Map.of(
+                        "status", "NAO_ENCONTRADO",
+                        "message", "Ticker '" + ticker.toUpperCase() + "' nao foi localizado. Confira o codigo (ex: PETR4, ITUB4, XPML11, AAPL)."
+                )));
     }
 
     @PostMapping("/portfolio/quick-add")
     public ResponseEntity<?> quickAddAsset(@RequestBody PortfolioService.QuickAddRequest request) {
-        try {
-            PortfolioService.QuickAddResult result = portfolioService.quickAddAsset(request);
-            return ResponseEntity.ok(result);
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of(
-                    "status", "ERRO",
-                    "message", e.getMessage()
-            ));
-        }
+        return ResponseEntity.ok(portfolioService.quickAddAsset(request));
     }
 
     @PostMapping("/portfolio/import-preview")

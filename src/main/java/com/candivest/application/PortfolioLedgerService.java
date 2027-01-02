@@ -99,8 +99,8 @@ public class PortfolioLedgerService {
             throw new IllegalArgumentException("Dados da operacao nao informados.");
         }
         String ticker = B3MarketDataClient.normalizeTicker(req.ticker());
-        if (ticker.isBlank()) {
-            throw new IllegalArgumentException("Informe um ticker valido.");
+        if (ticker.isBlank() || (!B3MarketDataClient.isB3Ticker(ticker) && !B3MarketDataClient.isGlobalTicker(ticker))) {
+            throw new IllegalArgumentException("Informe um ticker B3 ou Global valido (ex: PETR4, ITUB4, MXRF11, AAPL).");
         }
         OperationType op = parseOperation(req.tipoOperacao());
         if (req.quantidade() == null || req.quantidade().compareTo(BigDecimal.ZERO) <= 0) {

@@ -113,6 +113,14 @@ public class PortfolioTransactionRepository {
         );
     }
 
+    public int deleteByUserAndTicker(long userId, String ticker) {
+        return jdbc.update(
+                "DELETE FROM portfolio_transactions WHERE user_id = ? AND ticker = ?",
+                userId,
+                ticker
+        );
+    }
+
     private PortfolioTransaction mapRow(ResultSet rs, int rowNum) throws SQLException {
         BigDecimal qty = BigDecimal.valueOf(rs.getDouble("quantidade")).setScale(4, RoundingMode.HALF_UP).stripTrailingZeros();
         if (qty.scale() < 0) qty = qty.setScale(0, RoundingMode.UNNECESSARY);

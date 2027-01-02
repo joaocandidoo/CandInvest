@@ -62,6 +62,11 @@ public class TradeRepository {
         saveAllIgnoreDuplicates(userId, List.of(consolidatedTrade));
     }
 
+    @Transactional
+    public int deleteTickerPosition(long userId, String ticker) {
+        return jdbc.update("DELETE FROM trades WHERE user_id = ? AND ticker = ?", userId, ticker);
+    }
+
     public List<TradeRecord> findAllOrderedByUser(long userId) {
         return jdbc.query(
                 """

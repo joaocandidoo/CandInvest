@@ -1,0 +1,281 @@
+{
+  "service": "candivest-backend",
+  "version": "1.0.0",
+  "base_url": "http://127.0.0.1:8080",
+  "health_endpoint": "/health",
+  "start_command": "powershell -NoProfile -ExecutionPolicy Bypass -Command \"Start-Process -WindowStyle Hidden -WorkingDirectory 'C:\\Users\\Joao Candido\\Desktop\\Candivest' -FilePath 'powershell.exe' -ArgumentList '-NoProfile -ExecutionPolicy Bypass -File scripts/run-candinvest.ps1'\"",
+  "auth_header": "X-Ze-Token",
+  "env_token_var": "ZE_BRIDGE_TOKEN",
+  "auth_notes": "Enviar header X-Ze-Token com o valor de ZE_BRIDGE_TOKEN (.env) apenas a partir de localhost/127.0.0.1. /health e /api/health sao publicos.",
+  "error_format": {
+    "http_400": {
+      "status": "ERRO",
+      "message": "Descricao clara do erro de validacao em portugues."
+    },
+    "http_401": {
+      "status": "NAO_AUTENTICADO",
+      "message": "Sessao expirada ou nao autenticada. Faca login para acessar sua carteira."
+    },
+    "http_404": {
+      "status": "NAO_ENCONTRADO",
+      "message": "Recurso nao localizado."
+    }
+  },
+  "endpoints": [
+    {
+      "name": "health_check",
+      "method": "GET",
+      "path": "/health",
+      "aliases": ["/api/health"],
+      "auth_required": false,
+      "query_params": {},
+      "response_example": {
+        "status": "UP",
+        "service": "candivest",
+        "version": "1.0.0",
+        "timestamp": "2027-01-02T03:55:00Z",
+        "zeBridgeEnabled": true
+      }
+    },
+    {
+      "name": "portfolio_summary",
+      "method": "GET",
+      "path": "/api/carteira/resumo",
+      "aliases": ["/api/portfolio"],
+      "auth_required": true,
+      "query_params": {
+        "aporte": "number (opcional, aporte mensal planejado)",
+        "moeda": "string (opcional, BRL ou USD, padrao BRL)"
+      },
+      "response_example": {
+        "totalInvested": 50000.00,
+        "totalCurrentValue": 54200.00,
+        "totalProfitLoss": 4200.00,
+        "totalProfitLossPct": 8.40,
+        "estimatedMonthlyIncome": 410.50,
+        "portfolioDividendYieldPct": 9.09,
+        "moeda": "BRL",
+        "assets": [
+          {
+            "ticker": "BBAS3",
+            "assetType": "ACAO",
+            "quantity": 200,
+            "averagePrice": 24.50,
+            "currentPrice": 27.10,
+            "currentWeightPct": 10.00
+          }
+        ]
+      }
+    },
+    {
+      "name": "asset_detail",
+      "method": "GET",
+      "path": "/api/ativos/{ticker}",
+      "aliases": ["/api/assets/{ticker}"],
+      "auth_required": true,
+      "query_params": {
+        "periodo": "string (opcional: 7D, 1M, 3M, 6M, YTD, 1A, 2A, 5A, 10A, MAX; padrao 1A)"
+      },
+      "response_example": {
+        "ticker": "BBAS3",
+        "name": "Banco do Brasil",
+        "assetType": "ACAO",
+        "inPortfolio": true,
+        "currentPrice": 27.10,
+        "dividendYield12mPct": 9.80,
+        "roePct": 21.40,
+        "evaluation": {
+          "verdict": "COMPRAR",
+          "candivestScore": 86,
+          "ceilingPrice": 34.50,
+          "marginOfSafetyPct": 21.45
+        }
+      }
+    },
+    {
+      "name": "simulate_dividends_get",
+      "method": "GET",
+      "path": "/api/carteira/simular-dividendos",
+      "auth_required": true,
+      "query_params": {
+        "aporteMensal": "number (opcional, >= 0)",
+        "horizonteAnos": "integer (opcional, 1..50, padrao 10)",
+        "dyAnualPct": "number (opcional, > 0 e <= 100, padrao DY da carteira)",
+        "reinvestirDividendos": "boolean (opcional, padrao true)",
+        "ntnbRealPct": "number (opcional, > 0 e <= 30)",
+        "bazinPisoPct": "number (opcional, > 0 e <= 30)",
+        "rendaMensalAlvo": "number (opcional, > 0)"
+      },
+      "response_example": {
+        "moeda": "BRL",
+        "patrimonioInicial": 54200.00,
+        "patrimonioFinal": 398450.12,
+        "rendaMensalInicial": 410.50,
+        "rendaMensalFinal": 3018.25,
+        "dyAnualUtilizadoPct": 9.09,
+        "horizonteAnos": 10,
+        "mesesParaRendaAlvo": 84,
+        "evolucaoAnual": [
+          {
+            "ano": 1,
+            "patrimonio": 78100.00,
+            "totalAportado": 18000.00,
+            "rendaMensalEstimada": 591.61,
+            "rendaAnualEstimada": 7099.32
+          }
+        ]
+      }
+    },
+    {
+      "name": "simulate_dividends_post",
+      "method": "POST",
+      "path": "/api/carteira/simular-dividendos",
+      "auth_required": true,
+      "body": {
+        "aporteMensal": "number (opcional, >= 0)",
+        "horizonteAnos": "integer (opcional, 1..50, padrao 10)",
+        "dyAnualPct": "number (opcional, > 0 e <= 100)",
+        "reinvestirDividendos": "boolean (opcional, padrao true)",
+        "ntnbRealPct": "number (opcional, > 0 e <= 30)",
+        "bazinPisoPct": "number (opcional, > 0 e <= 30)",
+        "rendaMensalAlvo": "number (opcional, > 0)"
+      },
+      "response_example": {
+        "moeda": "BRL",
+        "patrimonioInicial": 54200.00,
+        "patrimonioFinal": 398450.12,
+        "rendaMensalFinal": 3018.25,
+        "mesesParaRendaAlvo": 84
+      }
+    },
+    {
+      "name": "dividends_agenda",
+      "method": "GET",
+      "path": "/api/carteira/proventos-agenda",
+      "auth_required": true,
+      "query_params": {
+        "moeda": "string (opcional, BRL ou USD, padrao BRL)",
+        "periodo": "string (opcional, padrao 1A)"
+      },
+      "response_example": {
+        "moeda": "BRL",
+        "totalRecebido12m": 4920.00,
+        "mediaMensal12m": 410.00,
+        "yieldOnCost12mPct": 9.84,
+        "proximosProventos": [],
+        "historicoRecebidos": []
+      }
+    },
+    {
+      "name": "financial_news",
+      "method": "GET",
+      "path": "/api/noticias",
+      "aliases": ["/api/news", "/api/noticias/mercado", "/api/ativos/{ticker}/noticias"],
+      "auth_required": true,
+      "query_params": {
+        "q": "string (opcional, busca textual)",
+        "ticker": "string (opcional, ex: PETR4)",
+        "scope": "string (opcional: CARTEIRA, MERCADO, TODOS)",
+        "period": "string (opcional: HOJE, 7D, 30D, TODOS; padrao TODOS)",
+        "date": "string (opcional, YYYY-MM-DD)",
+        "forcar": "boolean (opcional, forca refresh RSS, padrao false)",
+        "limit": "integer (opcional, padrao 20)"
+      },
+      "response_example": {
+        "total": 5,
+        "itens": [
+          {
+            "titulo": "Banco do Brasil anuncia pagamento de dividendos",
+            "fonte": "InfoMoney",
+            "url": "https://...",
+            "publicadoEm": "2027-01-01T14:00:00Z"
+          }
+        ]
+      }
+    },
+    {
+      "name": "add_portfolio_asset",
+      "method": "POST",
+      "path": "/api/carteira/ativos",
+      "aliases": ["/api/portfolio/quick-add"],
+      "auth_required": true,
+      "body": {
+        "ticker": "string (obrigatorio, B3 ou Global ex: BBAS3, MXRF11, AAPL)",
+        "quantidade": "number (obrigatorio, > 0)",
+        "precoMedio": "number (obrigatorio, > 0; aceita tambem precoUnitario)",
+        "tipoAtivo": "string (opcional: ACAO, FII, FII_TIJOLO, FII_PAPEL, BDR, ETF, STOCK_US, ETF_US, REIT_US, GLOBAL)",
+        "substituirPosicao": "boolean (opcional, padrao false)"
+      },
+      "response_example": {
+        "ticker": "BBAS3",
+        "name": "Banco do Brasil",
+        "assetType": "ACAO",
+        "quantity": 100.00,
+        "averagePrice": 26.50,
+        "currentPrice": 27.10,
+        "verdict": "COMPRAR",
+        "candivestScore": 86,
+        "message": "BBAS3 adicionado na carteira! ..."
+      }
+    },
+    {
+      "name": "add_portfolio_operation",
+      "method": "POST",
+      "path": "/api/carteira/operacoes",
+      "auth_required": true,
+      "body": {
+        "ticker": "string (obrigatorio, B3 ou Global)",
+        "tipoOperacao": "string (obrigatorio: COMPRA ou VENDA)",
+        "quantidade": "number (obrigatorio, > 0)",
+        "precoUnitario": "number (obrigatorio, >= 0)",
+        "tipoAtivo": "string (opcional: ACAO, FII, ETF, BDR, TESOURO_SELIC, RENDA_FIXA, FUNDO, GLOBAL)",
+        "moeda": "string (opcional: BRL ou USD)",
+        "taxas": "number (opcional, >= 0)",
+        "dataOperacao": "string (opcional, YYYY-MM-DD)",
+        "observacao": "string (opcional)"
+      },
+      "response_example": {
+        "id": 42,
+        "ticker": "MXRF11",
+        "tipoOperacao": "COMPRA",
+        "tipoAtivo": "FII",
+        "quantidade": 50,
+        "precoUnitario": 9.80,
+        "total": 490.00
+      }
+    },
+    {
+      "name": "update_portfolio_position",
+      "method": "PUT",
+      "path": "/api/carteira/ativos/{ticker}",
+      "aliases": ["PATCH /api/carteira/ativos/{ticker}"],
+      "auth_required": true,
+      "body": {
+        "quantidade": "number (opcional no PATCH, > 0)",
+        "precoMedio": "number (opcional no PATCH, > 0; aceita tambem precoUnitario)",
+        "tipoAtivo": "string (opcional)"
+      },
+      "response_example": {
+        "ticker": "BBAS3",
+        "quantity": 150.00,
+        "averagePrice": 26.00,
+        "verdict": "COMPRAR",
+        "message": "BBAS3 atualizado na carteira! ..."
+      }
+    },
+    {
+      "name": "delete_portfolio_asset",
+      "method": "DELETE",
+      "path": "/api/carteira/ativos/{ticker}",
+      "auth_required": true,
+      "query_params": {},
+      "response_example": {
+        "status": "OK",
+        "ticker": "BBAS3",
+        "removedTrades": 2,
+        "removedTransactions": 2,
+        "message": "Ativo BBAS3 removido da carteira com sucesso."
+      }
+    }
+  ]
+}
