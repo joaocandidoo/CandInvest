@@ -895,7 +895,7 @@ public class PortfolioService {
                 aporte.setScale(2, RoundingMode.HALF_UP),
                 horizonte,
                 reinvestir,
-                scenario.ntnbRealPct(),
+                round2(ntnbParam != null ? ntnbParam : config.macro().ntnbReal() * 100.0),
                 round2(bazinParam != null ? bazinParam : config.acoes().bazinPisoDy() * 100.0),
                 rendaAlvo != null ? rendaAlvo.setScale(2, RoundingMode.HALF_UP) : null,
                 mesesParaAlvo,
