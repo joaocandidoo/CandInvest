@@ -603,7 +603,6 @@ function drawEvolutionChart(containerId, rawSeries, moedaParam) {
     return;
   }
 
-  const w = 680, h = 250, padL = 78, padR = 24, padT = 24, padB = 34;
   const allVals = pts.flatMap(p => [p.patrimonio, p.custo]).filter(v => Number.isFinite(v));
   let minV = Math.min(...allVals);
   let maxV = Math.max(...allVals);
@@ -617,6 +616,16 @@ function drawEvolutionChart(containerId, rawSeries, moedaParam) {
     minV = Math.max(0, minV - pad);
     maxV = maxV + pad;
   }
+
+  const yTicks = Array.from({ length: 5 }, (_, t) => {
+    const ratio = t / 4;
+    const val = maxV - ratio * (maxV - minV);
+    return { t, ratio, label: fmtCur(val) };
+  });
+  const maxYLabelLen = Math.max(...yTicks.map(tk => tk.label.length));
+  const w = 720, h = 250;
+  const padL = Math.max(98, Math.ceil(maxYLabelLen * 6.8 + 20));
+  const padR = 22, padT = 24, padB = 34;
 
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
@@ -637,16 +646,13 @@ function drawEvolutionChart(containerId, rawSeries, moedaParam) {
     year: p.dt.year
   }));
 
-  let yGridHtml = '';
-  for (let t = 0; t <= 4; t++) {
-    const ratio = t / 4;
-    const tickVal = maxV - ratio * (maxV - minV);
+  const yGridHtml = yTicks.map(({ t, ratio, label }) => {
     const ty = padT + ratio * plotH;
-    yGridHtml += `
+    return `
       <line x1="${padL}" y1="${ty.toFixed(1)}" x2="${w - padR}" y2="${ty.toFixed(1)}" stroke="rgba(255,255,255,0.07)" stroke-dasharray="${t === 4 ? '0' : '2,3'}" stroke-width="1"/>
-      <text x="${padL - 8}" y="${(ty + 3.5).toFixed(1)}" fill="#9aa5b1" font-size="10" text-anchor="end">${fmtCur(tickVal)}</text>
+      <text x="${padL - 10}" y="${(ty + 3.5).toFixed(1)}" fill="#9aa5b1" font-size="10.5" text-anchor="end">${escapeHtml(label)}</text>
     `;
-  }
+  }).join('');
 
   const xTicks = buildUniqueXAxisTicks(coords, null, 5);
   const xLabelsHtml = xTicks.map(tk => `<text x="${tk.x.toFixed(1)}" y="${h - 10}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(tk.label)}</text>`).join('');
@@ -721,7 +727,6 @@ function drawReturnChart(containerId, rawSeries, moedaParam) {
     return;
   }
 
-  const w = 680, h = 250, padL = 62, padR = 24, padT = 24, padB = 34;
   const vals = pts.map(p => p.rentabilidadePct);
   let minV = Math.min(0, ...vals);
   let maxV = Math.max(0, ...vals);
@@ -733,6 +738,16 @@ function drawReturnChart(containerId, rawSeries, moedaParam) {
     minV -= pad;
     maxV += pad;
   }
+
+  const yTicks = Array.from({ length: 5 }, (_, t) => {
+    const ratio = t / 4;
+    const tickVal = maxV - ratio * (maxV - minV);
+    return { t, ratio, label: `${tickVal >= 0 ? '+' : ''}${tickVal.toFixed(1).replace('.', ',')}%` };
+  });
+  const maxYLabelLen = Math.max(...yTicks.map(tk => tk.label.length));
+  const w = 720, h = 250;
+  const padL = Math.max(68, Math.ceil(maxYLabelLen * 6.8 + 18));
+  const padR = 22, padT = 24, padB = 34;
 
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
@@ -752,16 +767,13 @@ function drawReturnChart(containerId, rawSeries, moedaParam) {
     year: p.dt.year
   }));
 
-  let yGridHtml = '';
-  for (let t = 0; t <= 4; t++) {
-    const ratio = t / 4;
-    const tickVal = maxV - ratio * (maxV - minV);
+  const yGridHtml = yTicks.map(({ t, ratio, label }) => {
     const ty = padT + ratio * plotH;
-    yGridHtml += `
+    return `
       <line x1="${padL}" y1="${ty.toFixed(1)}" x2="${w - padR}" y2="${ty.toFixed(1)}" stroke="rgba(255,255,255,0.07)" stroke-dasharray="${t === 4 ? '0' : '2,3'}" stroke-width="1"/>
-      <text x="${padL - 8}" y="${(ty + 3.5).toFixed(1)}" fill="#9aa5b1" font-size="10" text-anchor="end">${tickVal >= 0 ? '+' : ''}${tickVal.toFixed(1).replace('.', ',')}%</text>
+      <text x="${padL - 10}" y="${(ty + 3.5).toFixed(1)}" fill="#9aa5b1" font-size="10.5" text-anchor="end">${escapeHtml(label)}</text>
     `;
-  }
+  }).join('');
 
   const xTicks = buildUniqueXAxisTicks(coords, null, 5);
   const xLabelsHtml = xTicks.map(tk => `<text x="${tk.x.toFixed(1)}" y="${h - 10}" fill="#9aa5b1" font-size="10" text-anchor="middle">${escapeHtml(tk.label)}</text>`).join('');

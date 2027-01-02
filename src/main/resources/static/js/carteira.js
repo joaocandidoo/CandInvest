@@ -1409,11 +1409,47 @@ const APORTE_MODO_LABELS = {
   TESE_AUTO: 'Tese Automática'
 };
 
+function normalizeAporteTipos(rawTipos) {
+  const list = Array.isArray(rawTipos) ? rawTipos.filter(Boolean) : [];
+  if (!list.length || list.includes('TODOS')) return ['TODOS'];
+  if (list.includes('GLOBAL')) {
+    return list.length === 1 ? ['GLOBAL'] : list.filter(t => t !== 'GLOBAL');
+  }
+  return [...new Set(list)];
+}
+
+function handleAporteTipoClick(tipo) {
+  const current = normalizeAporteTipos(state.aporteFilters.tiposAtivo);
+  if (tipo === 'TODOS') {
+    state.aporteFilters.tiposAtivo = ['TODOS'];
+  } else if (tipo === 'GLOBAL') {
+    state.aporteFilters.tiposAtivo = current.includes('GLOBAL') ? ['TODOS'] : ['GLOBAL'];
+  } else {
+    const withoutGlobal = current.filter(t => t !== 'GLOBAL');
+    state.aporteFilters.tiposAtivo = toggleMultiChipFilter(withoutGlobal, tipo);
+  }
+  state.aporteFilters.subClasse = 'TODOS';
+  syncAporteClassAndSubfilters();
+  loadAporteSugestao();
+}
+
+function handleAporteSubClasseClick(subClasse) {
+  state.aporteFilters.subClasse = subClasse || 'TODOS';
+  syncAporteClassAndSubfilters();
+  loadAporteSugestao();
+}
+
 function syncAporteClassAndSubfilters() {
-  const activeTipos = state.aporteFilters.tiposAtivo || ['TODOS'];
+  const activeTipos = normalizeAporteTipos(state.aporteFilters.tiposAtivo);
+  state.aporteFilters.tiposAtivo = activeTipos;
   const isGlobalOnly = activeTipos.length === 1 && activeTipos[0] === 'GLOBAL';
+  if (!isGlobalOnly) {
+    state.aporteFilters.subClasse = 'TODOS';
+  }
   document.querySelectorAll('[data-aporte-tipo]').forEach(btn => {
-    btn.classList.toggle('active', activeTipos.includes(btn.dataset.aporteTipo));
+    const isActive = activeTipos.includes(btn.dataset.aporteTipo);
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
   });
   const subWrap = document.getElementById('aporte-global-subfilters');
   if (subWrap) {
@@ -1421,7 +1457,9 @@ function syncAporteClassAndSubfilters() {
   }
   const activeSub = state.aporteFilters.subClasse || 'TODOS';
   document.querySelectorAll('[data-aporte-subclasse]').forEach(btn => {
-    btn.classList.toggle('active', btn.dataset.aporteSubclasse === activeSub);
+    const isActive = btn.dataset.aporteSubclasse === activeSub;
+    btn.classList.toggle('active', isActive);
+    btn.setAttribute('aria-pressed', String(isActive));
   });
 }
 

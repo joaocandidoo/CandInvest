@@ -63,7 +63,7 @@ function switchPortfolioSubTab(subTab) {
   document.querySelectorAll('[data-port-subtab]').forEach(btn => {
     btn.classList.toggle('active', btn.dataset.portSubtab === subTab);
   });
-  ['resumo', 'posicoes', 'proventos', 'rentabilidade', 'metas', 'aporte', 'ir', 'atividade'].forEach(id => {
+  ['resumo', 'posicoes', 'proventos', 'rentabilidade', 'metas', 'aporte', 'dividendos', 'ir', 'atividade'].forEach(id => {
     const pane = document.getElementById(`port-pane-${id}`);
     if (pane) pane.classList.toggle('hidden', id !== subTab);
   });
@@ -81,8 +81,13 @@ function switchPortfolioSubTab(subTab) {
   } else if (subTab === 'metas') {
     loadMetasCarteira();
   } else if (subTab === 'aporte') {
+    state.aporteFilters.tiposAtivo = ['TODOS'];
+    state.aporteFilters.subClasse = 'TODOS';
+    syncAporteClassAndSubfilters();
     syncOverviewAporteShortcut();
     loadAporteSugestao();
+  } else if (subTab === 'dividendos') {
+    initSimuladorDividendos();
   } else if (subTab === 'ir') {
     loadImpostoRenda();
   } else if (subTab === 'atividade') {
@@ -248,36 +253,17 @@ document.addEventListener('click', (e) => {
     return;
   }
 
-  // Chips de Classe de Ativo no Simulador de Aporte (Global EUA filtra exclusivamente ativos internacionais)
+  // Chips de Classe de Ativo no Simulador de Aporte
   const aporteTipoChip = e.target.closest('[data-aporte-tipo]');
   if (aporteTipoChip) {
-    const tipo = aporteTipoChip.dataset.aporteTipo;
-    if (tipo === 'TODOS') {
-      state.aporteFilters.tiposAtivo = ['TODOS'];
-      state.aporteFilters.subClasse = 'TODOS';
-    } else if (tipo === 'GLOBAL') {
-      const onlyGlobal = state.aporteFilters.tiposAtivo.length === 1 && state.aporteFilters.tiposAtivo[0] === 'GLOBAL';
-      state.aporteFilters.tiposAtivo = onlyGlobal ? ['TODOS'] : ['GLOBAL'];
-      state.aporteFilters.subClasse = 'TODOS';
-    } else {
-      const current = state.aporteFilters.tiposAtivo.filter(t => t !== 'TODOS' && t !== 'GLOBAL');
-      const idx = current.indexOf(tipo);
-      if (idx >= 0) current.splice(idx, 1);
-      else current.push(tipo);
-      state.aporteFilters.tiposAtivo = current.length ? current : ['TODOS'];
-      state.aporteFilters.subClasse = 'TODOS';
-    }
-    syncAporteClassAndSubfilters();
-    loadAporteSugestao();
+    handleAporteTipoClick(aporteTipoChip.dataset.aporteTipo);
     return;
   }
 
   // Sub-filtros de Global (EUA) no Simulador de Aporte
   const aporteSubChip = e.target.closest('[data-aporte-subclasse]');
   if (aporteSubChip) {
-    state.aporteFilters.subClasse = aporteSubChip.dataset.aporteSubclasse || 'TODOS';
-    syncAporteClassAndSubfilters();
-    loadAporteSugestao();
+    handleAporteSubClasseClick(aporteSubChip.dataset.aporteSubclasse);
     return;
   }
 
@@ -627,6 +613,9 @@ document.getElementById('btn-back-home').addEventListener('click', showHomeView)
 document.getElementById('btn-add-current-asset').addEventListener('click', (e) => {
   openAssetsModal('quick', e.currentTarget.dataset.prefillTicker || '');
 });
+document.getElementById('btn-simular-current-asset')?.addEventListener('click', () => {
+  if (state.assetDetail) openDividendSimulatorForAsset(state.assetDetail);
+});
 document.getElementById('btn-refresh').addEventListener('click', loadAporteSugestao);
 document.getElementById('btn-sync-market').addEventListener('click', syncMarketCatalog);
 
@@ -809,21 +798,9 @@ document.getElementById('ai-config-form').addEventListener('submit', saveAiConfi
 document.getElementById('btn-clear-ai-key').addEventListener('click', clearAiKeyToLocal);
 
 
-document.addEventListener('click', (ev) => {
-  const marketBtn = ev.target.closest('#btn-refresh-market-news');
-  if (marketBtn) {
-    loadMarketNews(true);
-    return;
-  }
-  const assetBtn = ev.target.closest('#btn-refresh-asset-news');
-  if (assetBtn) {
-    const tk = assetBtn.dataset.newsTicker || state.assetDetail?.ticker || '';
-    if (tk) loadAssetNews(tk, true);
-  }
-});
-
 initCustomSelects();
 syncCurrencySwitchers();
 applyBeginnerMode(state.beginnerMode);
+syncAporteClassAndSubfilters();
 syncOverviewAporteShortcut();
 initAuthSession();
